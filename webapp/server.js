@@ -767,6 +767,16 @@ async function handleDocumentsApi(req, res, url, parts) {
 
   // GET /api/documents/:id/cover
   if (req.method === 'GET' && parts.length === 4 && parts[3] === 'cover') {
+    // Couverture générée (scanner natif) : stockée en base, jamais sur le
+    // disque. Elle est statique une fois créée, d'où le cache long.
+    const generated = documents.getCoverBlob(db, Number(parts[2]));
+    if (generated) {
+      res.writeHead(200, {
+        'Content-Type': generated.mime,
+        'Cache-Control': 'public, max-age=31536000, immutable',
+      });
+      return res.end(generated.blob);
+    }
     const abs = documents.coverPath(db, LIBRARY_ROOT, Number(parts[2]));
     if (!abs) {
       // Pas de cover.jpg : la vignette générique. Elle est prise dans `public/`

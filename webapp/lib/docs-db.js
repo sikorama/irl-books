@@ -70,7 +70,14 @@ CREATE TABLE IF NOT EXISTS document_files (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_calibre
   ON documents(calibre_id) WHERE calibre_id IS NOT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_dir ON documents(dir);
+-- Un dossier = un document, vrai pour la convention Calibre (un livre par
+-- dossier) mais pas pour le scan natif : l'utilisateur peut ranger plusieurs
+-- PDF dans le même dossier. L'unicité ne s'applique donc qu'aux fiches non
+-- natives (Calibre, ou une fiche Calibre éditée à la main derrière
+-- meta_source = manual) ; l'identité d'un document natif est son
+-- content_hash, pas son dossier.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_dir
+  ON documents(dir) WHERE meta_source IS NOT 'native';
 CREATE INDEX IF NOT EXISTS idx_documents_title ON documents(title COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_documents_genre ON documents(genre);
 CREATE INDEX IF NOT EXISTS idx_documents_series ON documents(series);
@@ -99,15 +106,46 @@ const TEXT_COLUMNS = [
   ['text_error', 'TEXT'],
 ];
 
+// Colonnes du scanner natif (sans Calibre). `content_hash` est l'identité
+// d'un document scanné nativement — indépendante de son chemin, elle survit à
+// un renommage ou déplacement du fichier. `cover_blob`/`cover_mime` portent
+// une couverture générée (placeholder) : contrairement aux documents Calibre,
+// dont la couverture est un fichier `cover.jpg` à côté du PDF, le scanner
+// natif ne peut rien écrire sous `LIBRARY_ROOT` (lecture seule sur les
+// fichiers de l'utilisateur), donc la couverture vit en base.
+const NATIVE_COLUMNS = [
+  ['content_hash', 'TEXT'],
+  ['cover_blob', 'BLOB'],
+  ['cover_mime', 'TEXT'],
+];
+
 function ensureDocumentsSchema(db) {
   db.exec(DOCUMENTS_SCHEMA);
   const columns = db.prepare('PRAGMA table_info(documents)').all().map((c) => c.name);
-  for (const [name, decl] of TEXT_COLUMNS) {
+  for (const [name, decl] of [...TEXT_COLUMNS, ...NATIVE_COLUMNS]) {
     if (!columns.includes(name)) db.exec(`ALTER TABLE documents ADD COLUMN ${name} ${decl}`);
+  }
+  // Sur une base créée avant le scan natif, `idx_documents_dir` existe déjà
+  // sans son filtre `WHERE` : `CREATE ... IF NOT EXISTS` ne le remplacerait
+  // pas, donc on le recrée explicitement quand l'ancienne définition traîne.
+  const dirIndex = db.prepare(`
+    SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_documents_dir'
+  `).get();
+  if (dirIndex && !/WHERE/i.test(dirIndex.sql)) {
+    db.exec('DROP INDEX idx_documents_dir');
+    db.exec(`
+      CREATE UNIQUE INDEX idx_documents_dir ON documents(dir) WHERE meta_source IS NOT 'native'
+    `);
   }
   // Après les ALTER, jamais avant : sur une base où l'import Calibre a déjà
   // tourné, la colonne n'existe pas encore quand le schéma initial est rejoué.
   db.exec('CREATE INDEX IF NOT EXISTS idx_documents_text_sig ON documents(text_sig)');
+  // Unique : un hash identifie une fiche. Deux fichiers de contenu identique
+  // convergent volontairement vers la même fiche (pas un cas à résoudre).
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_content_hash
+      ON documents(content_hash) WHERE content_hash IS NOT NULL
+  `);
   normalizeLanguages(db);
 }
 

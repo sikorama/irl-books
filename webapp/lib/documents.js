@@ -8,7 +8,8 @@ const fts = require('./docs-fts.js');
 const { normalizeLang } = require('./languages.js');
 
 const DOCUMENT_COLUMNS = `
-  id, calibre_id, dir, cover_name, title, authors, series, series_index,
+  id, calibre_id, dir, cover_name, cover_blob IS NOT NULL AS has_cover_blob,
+  title, authors, series, series_index,
   publisher, pubdate, pub_year, language, isbn, doi, identifiers, pages,
   tags, genre, rating, notes, comments, redd, meta_source,
   primary_format, primary_size, file_count, missing_count, text_indexed_at,
@@ -66,7 +67,7 @@ function rowToDocument(row) {
     size: row.primary_size,
     file_count: row.file_count,
     missing_count: row.missing_count,
-    has_cover: !!row.cover_name,
+    has_cover: !!row.cover_name || !!row.has_cover_blob,
     indexed: !!row.text_indexed_at,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -144,7 +145,7 @@ function documentFilter(query) {
     clauses.push('language = @language');
     params.language = query.language;
   }
-  if (query.no_cover === '1') clauses.push('cover_name IS NULL');
+  if (query.no_cover === '1') clauses.push('cover_name IS NULL AND cover_blob IS NULL');
   // Deux anomalies distinctes, un seul filtre : un fichier annoncé par Calibre
   // mais absent du disque, et une fiche qui n'a jamais eu de fichier (10 cas sur
   // 1619). La seconde a missing_count = 0 et serait passée sous le radar.
@@ -284,7 +285,7 @@ function getFacets(db) {
     `).map((r) => ({ value: r.value, count: r.c })),
     no_genre_count: db.prepare('SELECT COUNT(*) c FROM documents WHERE genre IS NULL').get().c,
     counts: db.prepare(`
-      SELECT SUM(cover_name IS NULL) no_cover,
+      SELECT SUM(cover_name IS NULL AND cover_blob IS NULL) no_cover,
              SUM(missing_count > 0 OR file_count = 0) missing,
              SUM(text_indexed_at IS NULL) not_indexed,
              SUM(primary_size) bytes
@@ -383,6 +384,14 @@ function coverPath(db, root, id) {
   return resolveInLibrary(root, row.dir, row.cover_name);
 }
 
+// Couverture générée (scanner natif) : contrairement à `cover.jpg`, elle vit
+// en base — le scanner ne peut rien écrire sous `LIBRARY_ROOT`.
+function getCoverBlob(db, id) {
+  const row = db.prepare('SELECT cover_blob, cover_mime FROM documents WHERE id = ?').get(id);
+  if (!row || !row.cover_blob) return null;
+  return { blob: row.cover_blob, mime: row.cover_mime || 'application/octet-stream' };
+}
+
 // Le fichier demandé, ou à défaut le format principal du document.
 function filePath(db, root, id, format) {
   const row = db.prepare('SELECT dir FROM documents WHERE id = ?').get(id);
@@ -479,5 +488,5 @@ function sendFile(req, res, abs, { contentType, filename, download = false } = {
 module.exports = {
   listDocuments, searchDocumentsText, getDocument, getFacets, updateDocument, toCatalogEntry,
   documentStats,
-  coverPath, filePath, sendFile, resolveInLibrary, FILE_TYPES, CLOUD_ROOM,
+  coverPath, getCoverBlob, filePath, sendFile, resolveInLibrary, FILE_TYPES, CLOUD_ROOM,
 };
