@@ -140,7 +140,7 @@ const INSERT_SQL = `
 `;
 
 async function scanNative(db, options = {}) {
-  const { root, dryRun = false, onProgress = null } = options;
+  const { root, dryRun = false, onProgress = null, shouldStop = null } = options;
   const rootAbs = path.resolve(root);
 
   const knownCalibreDirs = new Set(
@@ -191,7 +191,9 @@ async function scanNative(db, options = {}) {
 
   if (onProgress) onProgress({ status: 'start' }, stats);
 
+  let stopped = false;
   for (const file of pdfFiles) {
+    if (shouldStop && shouldStop()) { stopped = true; break; }
     stats.processed++;
     const key = path.join(file.dir, file.fileName);
     seen.add(key);
@@ -257,16 +259,21 @@ async function scanNative(db, options = {}) {
     if (onProgress) onProgress({ status: 'added', file }, stats);
   }
 
-  for (const [key, row] of knownNative) {
-    if (seen.has(key)) continue;
-    stats.missing++;
-    if (!dryRun) {
-      missingStmt.run(row.id);
-      refreshDerived(db, row.id);
+  // Une interruption n'a vu qu'une partie de l'arbre : marquer "manquant" ce
+  // qui n'a pas été visité serait faux (le fichier peut très bien être plus
+  // loin, pas encore atteint), donc on saute cette étape.
+  if (!stopped) {
+    for (const [key, row] of knownNative) {
+      if (seen.has(key)) continue;
+      stats.missing++;
+      if (!dryRun) {
+        missingStmt.run(row.id);
+        refreshDerived(db, row.id);
+      }
     }
   }
 
-  return { ...stats, report };
+  return { ...stats, stopped, report };
 }
 
 module.exports = { scanNative };

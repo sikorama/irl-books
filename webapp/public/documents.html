@@ -64,6 +64,17 @@
   </details>
 </div>
 
+<div id="scan-bar" class="index-bar hidden">
+  <span id="scan-summary"></span>
+  <progress id="scan-progress" class="hidden" max="100" value="0"></progress>
+  <button id="scan-start-btn" class="secondary">Scan library</button>
+  <button id="scan-cancel-btn" class="secondary hidden">Stop</button>
+  <details id="scan-log-wrap" class="index-log-wrap hidden">
+    <summary>Added or moved this run</summary>
+    <ul id="scan-log"></ul>
+  </details>
+</div>
+
 <main>
   <div id="grid" class="grid"></div>
   <p id="empty" class="empty hidden">No document matches these criteria.</p>

@@ -10,12 +10,19 @@
   const flagInputs = [...document.querySelectorAll('.flag-filters input[data-flag]')];
   const inTextToggle = document.getElementById('in-text');
   const indexBar = document.getElementById('index-bar');
+  const scanBar = document.getElementById('scan-bar');
   const indexSummary = document.getElementById('index-summary');
   const indexProgress = document.getElementById('index-progress');
   const indexStartBtn = document.getElementById('index-start-btn');
   const indexCancelBtn = document.getElementById('index-cancel-btn');
   const indexLogWrap = document.getElementById('index-log-wrap');
   const indexLog = document.getElementById('index-log');
+  const scanSummary = document.getElementById('scan-summary');
+  const scanProgress = document.getElementById('scan-progress');
+  const scanStartBtn = document.getElementById('scan-start-btn');
+  const scanCancelBtn = document.getElementById('scan-cancel-btn');
+  const scanLogWrap = document.getElementById('scan-log-wrap');
+  const scanLog = document.getElementById('scan-log');
 
   const detailOverlay = document.getElementById('detail-overlay');
   const detailContent = document.getElementById('detail-content');
@@ -467,6 +474,90 @@
     }
   });
 
+  // --- Scan natif ------------------------------------------------------------
+  //
+  // Catalogue directement les PDF de LIBRARY_ROOT (sans Calibre) : nouveaux
+  // documents, renommages/déplacements suivis par empreinte, disparitions
+  // marquées manquantes. Même protocole de sondage que l'indexation du texte.
+  let scanPollTimer = null;
+
+  function renderScanState(state) {
+    const running = !!state.running;
+
+    scanStartBtn.classList.toggle('hidden', running);
+    scanCancelBtn.classList.toggle('hidden', !running);
+    scanProgress.classList.toggle('hidden', !running || !state.total);
+
+    if (running) {
+      const pct = state.total ? Math.round((state.processed / state.total) * 100) : 0;
+      scanProgress.value = pct;
+      const current = state.current ? ` · ${state.current.dir}/${state.current.file_name}` : '';
+      scanSummary.textContent = state.total
+        ? `Scanning ${state.processed}/${state.total} (${pct}%)`
+          + ` · ${state.added} new · ${state.moved} moved · ${state.missing} missing${current}`
+        : `Scanning…${current}`;
+    } else if (state.error) {
+      scanSummary.textContent = `Scan stopped: ${state.error}`;
+    } else if (state.finished) {
+      scanSummary.textContent = state.stopped
+        ? `Scan interrupted · ${state.added} new, ${state.moved} moved, ${state.upToDate} unchanged so far`
+        : `Scan complete: ${state.added} new, ${state.moved} moved/renamed, `
+          + `${state.upToDate} unchanged, ${state.missing} missing`
+          + (state.nonPdf ? ` · ${state.nonPdf} non-PDF file(s) reported` : '')
+          + (state.extractionFailed ? ` · ${state.extractionFailed} pdfinfo failure(s)` : '');
+    } else {
+      scanSummary.textContent = 'Scan the library for PDF added or changed outside Calibre';
+    }
+
+    const entries = state.log || [];
+    scanLogWrap.classList.toggle('hidden', entries.length === 0);
+    if (entries.length) {
+      scanLog.innerHTML = entries.map((e) => `<li>${e.status === 'moved' ? 'moved' : 'new'}`
+        + ` — ${escapeHtml(e.dir ? `${e.dir}/${e.file_name}` : e.file_name)}</li>`).join('');
+    }
+
+    if (running) {
+      if (!scanPollTimer) scanPollTimer = setInterval(pollScan, 1500);
+    } else if (scanPollTimer) {
+      clearInterval(scanPollTimer);
+      scanPollTimer = null;
+      loadFacets();
+      loadDocuments();
+    }
+  }
+
+  async function pollScan() {
+    try {
+      const res = await fetch('/api/documents/scan');
+      renderScanState(await res.json());
+    } catch {
+      // Serveur momentanément occupé (hachage d'un gros PDF) : on réessaiera.
+    }
+  }
+
+  scanStartBtn.addEventListener('click', async () => {
+    scanStartBtn.disabled = true;
+    try {
+      const res = await fetch('/api/documents/scan', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Unknown error');
+      renderScanState(data);
+    } catch (e) {
+      scanSummary.textContent = e.message;
+    } finally {
+      scanStartBtn.disabled = false;
+    }
+  });
+
+  scanCancelBtn.addEventListener('click', async () => {
+    scanCancelBtn.disabled = true;
+    try {
+      await fetch('/api/documents/scan/cancel', { method: 'POST' });
+    } finally {
+      scanCancelBtn.disabled = false;
+    }
+  });
+
   (async () => {
     syncControls();
     await loadGenres();
@@ -474,5 +565,7 @@
     await loadDocuments();
     indexBar.classList.remove('hidden');
     await pollIndex();
+    scanBar.classList.remove('hidden');
+    await pollScan();
   })();
 })();

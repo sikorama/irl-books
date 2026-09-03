@@ -14,6 +14,7 @@ const { upgradeCovers, DEFAULT_MIN_WIDTH } = require('./lib/covers.js');
 const documents = require('./lib/documents.js');
 const fts = require('./lib/docs-fts.js');
 const { indexDocuments, findCandidates, indexHealth } = require('./lib/text-index.js');
+const { scanNative } = require('./lib/native-scan.js');
 
 // Usage: node server.js [--http]
 function parseArgs() {
@@ -641,6 +642,69 @@ function startTextIndex({ force, limit }) {
   return job;
 }
 
+// Même protocole que l'indexation plein texte : un travail en tâche de fond,
+// suivi par polling, un seul à la fois, conservé en mémoire après la fin.
+const SCAN_JOB_LOG_MAX = 80;
+let scanJob = null;
+
+function startNativeScan() {
+  const job = {
+    running: true,
+    cancelled: false,
+    total: null,
+    processed: 0,
+    added: 0,
+    moved: 0,
+    upToDate: 0,
+    missing: 0,
+    nonPdf: 0,
+    extractionFailed: 0,
+    current: null,
+    started_at: new Date().toISOString(),
+    log: [],
+    error: null,
+    finished: false,
+  };
+  scanJob = job;
+
+  (async () => {
+    try {
+      const result = await scanNative(db, {
+        root: LIBRARY_ROOT,
+        onProgress: (event, stats) => {
+          Object.assign(job, {
+            total: stats.total,
+            processed: stats.processed,
+            added: stats.added,
+            moved: stats.moved,
+            upToDate: stats.upToDate,
+            missing: stats.missing,
+            nonPdf: stats.nonPdf,
+            extractionFailed: stats.extractionFailed,
+            current: event.file ? { dir: event.file.dir, file_name: event.file.fileName } : null,
+          });
+          if (event.status !== 'added' && event.status !== 'moved') return;
+          job.log.push({
+            status: event.status, dir: event.file.dir, file_name: event.file.fileName,
+          });
+          if (job.log.length > SCAN_JOB_LOG_MAX) job.log.shift();
+        },
+        shouldStop: () => job.cancelled,
+      });
+      job.report = result.report;
+      job.stopped = result.stopped;
+    } catch (e) {
+      job.error = e.message;
+    } finally {
+      job.running = false;
+      job.current = null;
+      job.finished = true;
+    }
+  })();
+
+  return job;
+}
+
 function serveStatic(req, res, urlPath) {
   let rel = urlPath === '/' ? '/index.html' : urlPath;
   rel = rel.split('?')[0];
@@ -734,6 +798,24 @@ async function handleDocumentsApi(req, res, url, parts) {
         ? Math.trunc(Number(payload.limit))
         : Infinity;
       return sendJson(res, 202, startTextIndex({ force: !!payload.force, limit }));
+    }
+  }
+
+  // Pilotage du scan natif : même protocole que /api/documents/index.
+  if (parts.length >= 3 && parts[2] === 'scan') {
+    if (req.method === 'GET' && parts.length === 3) {
+      return sendJson(res, 200, scanJob || { running: false, finished: false });
+    }
+    if (req.method === 'POST' && parts.length === 4 && parts[3] === 'cancel') {
+      if (!scanJob || !scanJob.running) return sendJson(res, 409, { error: 'No scan in progress.' });
+      scanJob.cancelled = true;
+      return sendJson(res, 200, scanJob);
+    }
+    if (req.method === 'POST' && parts.length === 3) {
+      if (scanJob && scanJob.running) {
+        return sendJson(res, 409, { error: 'A scan is already in progress.' });
+      }
+      return sendJson(res, 202, startNativeScan());
     }
   }
 
