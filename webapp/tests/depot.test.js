@@ -254,19 +254,3 @@ test('si la fiche ne peut pas être créée, le fichier est retiré', async (t) 
   assert.equal((await app.deposit('a.pdf', makePdf({ text: 'a' }))).status, 500);
   await assertNothingKept(app);
 });
-
-// Le rattachement à une fiche dont le fichier a disparu n'existe pas encore : le
-// dépôt est refusé sans rien changer, et le message dit quoi faire.
-test('PDF d\'une fiche dont le fichier a disparu : refus explicite, fiche intacte', async (t) => {
-  const app = await startApp(t);
-  const pdf = makePdf({ title: 'A', text: 'a' });
-  const { document: doc } = (await app.deposit('a.pdf', pdf)).body;
-  fs.unlinkSync(path.join(app.library, 'Uploads/a.pdf'));
-
-  const { status, body } = await app.deposit('a.pdf', pdf);
-
-  assert.equal(status, 409);
-  assert.match(body.error, /missing from disk/i);
-  assert.deepEqual(app.libraryFiles(), []);
-  assert.deepEqual((await app.api('GET', `/api/documents/${doc.id}`)).body, doc);
-});

@@ -12,8 +12,9 @@
 const fs = require('fs');
 const path = require('path');
 const { refreshDerived } = require('./docs-db.js');
+const { filePath } = require('./documents.js');
 const {
-  formatMtime, hashFile, loadTagVocabulary, describePdf, insertNative,
+  formatMtime, hashFile, loadTagVocabulary, describePdf, insertNative, relocateNative,
 } = require('./native-catalog.js');
 
 // Fichiers de bookkeeping Calibre qu'on peut croiser à la racine (le vrai
@@ -70,6 +71,19 @@ function walk(root, knownCalibreDirs) {
   return { pdfFiles, nonPdf };
 }
 
+// Le fichier d'une fiche native est-il là où la base le situe maintenant ? Un
+// fichier dans un dossier Calibre ne compte pas, puisque le scan n'y entre pas.
+function isOnDisk(db, rootAbs, id, knownCalibreDirs) {
+  const file = filePath(db, rootAbs, id, 'PDF');
+  if (!file || !fs.existsSync(file.abs)) return false;
+  let dir = path.relative(rootAbs, path.dirname(file.abs));
+  while (dir && dir !== '.') {
+    if (knownCalibreDirs.has(dir)) return false;
+    dir = path.dirname(dir);
+  }
+  return true;
+}
+
 async function scanNative(db, options = {}) {
   const { root, dryRun = false, onProgress = null, shouldStop = null } = options;
   const rootAbs = path.resolve(root);
@@ -78,30 +92,30 @@ async function scanNative(db, options = {}) {
     db.prepare("SELECT dir FROM documents WHERE meta_source = 'calibre'").all().map((r) => r.dir),
   );
 
-  // Une entrée par document natif déjà connu, indexée par emplacement (pour le
-  // chemin rapide "rien n'a bougé") et par hash (pour détecter un
-  // renommage/déplacement).
+  // Une entrée par document natif déjà connu, indexée par emplacement, pour le
+  // chemin rapide "rien n'a bougé". C'est une photographie du démarrage : un
+  // dépôt peut changer la base ensuite, donc toute écriture revérifie l'état réel.
   const knownNative = new Map();
-  const byHash = new Map();
   for (const row of db.prepare(`
-    SELECT d.id, d.dir, d.content_hash, f.file_name, f.file_size, f.file_mtime
+    SELECT d.id, d.dir, f.file_name, f.file_size, f.file_mtime
       FROM documents d JOIN document_files f
         ON f.document_id = d.id AND f.format = 'PDF'
      WHERE d.meta_source = 'native'
   `).all()) {
     knownNative.set(path.join(row.dir, row.file_name), row);
-    if (row.content_hash) byHash.set(row.content_hash, row);
   }
+
+  // Lu en base à chaque fois : la fiche a pu être créée par un dépôt pendant ce scan.
+  const byHashStmt = db.prepare(`
+    SELECT d.id, d.dir, f.file_name
+      FROM documents d JOIN document_files f
+        ON f.document_id = d.id AND f.format = 'PDF'
+     WHERE d.content_hash = ?
+  `);
 
   const vocab = loadTagVocabulary(db);
   const { pdfFiles, nonPdf } = walk(rootAbs, knownCalibreDirs);
 
-  const moveDocStmt = db.prepare("UPDATE documents SET dir = @dir, updated_at = datetime('now') WHERE id = @id");
-  const moveFileStmt = db.prepare(`
-    UPDATE document_files SET file_name = @file_name, file_size = @file_size,
-           file_mtime = @file_mtime, missing = 0
-     WHERE document_id = @id AND format = 'PDF'
-  `);
   const missingStmt = db.prepare(`
     UPDATE document_files SET missing = 1
      WHERE document_id = ? AND format = 'PDF' AND missing = 0
@@ -132,24 +146,24 @@ async function scanNative(db, options = {}) {
     }
 
     const hash = await hashFile(file.absPath);
-    const existing = byHash.get(hash);
+    let existing = byHashStmt.get(hash);
+    let description = null;
+    if (!existing) {
+      description = await describePdf(file.absPath, { fileName: file.fileName, vocab });
+      // Dernière attente avant l'écriture : un dépôt a pu cataloguer ce contenu
+      // pendant la lecture du PDF.
+      existing = byHashStmt.get(hash);
+    }
 
     if (existing) {
       stats.moved++;
       seen.add(path.join(existing.dir, existing.file_name)); // ancien emplacement : ne pas le marquer manquant
       report.moved.push({ id: existing.id, from: path.join(existing.dir, existing.file_name), to: key });
-      if (!dryRun) {
-        moveDocStmt.run({ id: existing.id, dir: file.dir });
-        moveFileStmt.run({
-          id: existing.id, file_name: file.fileName, file_size: file.size, file_mtime: file.mtime,
-        });
-        refreshDerived(db, existing.id);
-      }
+      if (!dryRun) relocateNative(db, existing.id, file);
       if (onProgress) onProgress({ status: 'moved', file }, stats);
       continue;
     }
 
-    const description = await describePdf(file.absPath, { fileName: file.fileName, vocab });
     if (description.extractionError) {
       stats.extractionFailed++;
       report.extractionFailed.push({ file: key, error: description.extractionError });
@@ -159,8 +173,7 @@ async function scanNative(db, options = {}) {
     report.added.push({ title: description.title, file: key });
 
     if (!dryRun) {
-      const id = insertNative(db, { file, hash, description });
-      byHash.set(hash, { id, dir: file.dir, file_name: file.fileName, content_hash: hash });
+      insertNative(db, { file, hash, description });
     }
     if (onProgress) onProgress({ status: 'added', file }, stats);
   }
@@ -171,6 +184,9 @@ async function scanNative(db, options = {}) {
   if (!stopped) {
     for (const [key, row] of knownNative) {
       if (seen.has(key)) continue;
+      // Pas vu ne suffit pas : un dépôt a pu rendre son fichier à la fiche après
+      // le parcours de l'arborescence.
+      if (isOnDisk(db, rootAbs, row.id, knownCalibreDirs)) continue;
       stats.missing++;
       if (!dryRun) {
         missingStmt.run(row.id);

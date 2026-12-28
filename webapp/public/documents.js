@@ -369,6 +369,7 @@
   const DEPOSIT_RESULTS = {
     added: 'added',
     duplicate: 'already in the library',
+    restored: 'file was missing, now reattached to its record',
   };
 
   // Envoie un fichier et renvoie `{ status, document }`, ou lève une erreur au

@@ -134,6 +134,28 @@ function insertNative(db, { file, hash, description }) {
   }
 }
 
+// Rattache une fiche native à un nouvel emplacement de son fichier, qui n'est
+// donc plus manquant. Rien d'autre ne change : les corrections sont conservées.
+// Même `file` et mêmes garanties que `insertNative`.
+function relocateNative(db, id, file) {
+  db.exec('BEGIN');
+  try {
+    db.prepare('UPDATE documents SET dir = @dir WHERE id = @id').run({ id, dir: file.dir });
+    db.prepare(`
+      UPDATE document_files SET file_name = @file_name, file_size = @file_size,
+             file_mtime = @file_mtime, missing = 0
+       WHERE document_id = @id AND format = 'PDF'
+    `).run({
+      id, file_name: file.fileName, file_size: file.size, file_mtime: file.mtime,
+    });
+    refreshDerived(db, id);
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch { /* déjà annulée, cf. insertNative */ }
+    throw e;
+  }
+}
+
 module.exports = {
-  formatMtime, hashFile, loadTagVocabulary, describePdf, insertNative,
+  formatMtime, hashFile, loadTagVocabulary, describePdf, insertNative, relocateNative,
 };
