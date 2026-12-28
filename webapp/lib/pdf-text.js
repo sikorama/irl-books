@@ -152,17 +152,11 @@ async function extractFullText(absPath) {
   return { ok: true, text, truncated };
 }
 
-async function extractFirstPage(absPath) {
-  const res = await runPoppler('pdftotext', ['-q', '-f', '1', '-l', '1', '-enc', 'UTF-8', absPath, '-'], MAX_FIRST_PAGE_BYTES);
+// Texte des `count` premières pages, coupé à `maxBytes`.
+async function extractFirstPages(absPath, count, maxBytes = MAX_TEXT_BYTES) {
+  const res = await runPoppler('pdftotext', ['-q', '-f', '1', '-l', String(count), '-enc', 'UTF-8', absPath, '-'], maxBytes);
   if (!res.ok) return res;
-  return { ok: true, text: normalizeText(res.stdout).slice(0, MAX_FIRST_PAGE_BYTES) };
-}
-
-// Les pages de titre et de copyright, où un livre porte son ISBN.
-async function extractFirstPages(absPath, count) {
-  const res = await runPoppler('pdftotext', ['-q', '-f', '1', '-l', String(count), '-enc', 'UTF-8', absPath, '-'], MAX_TEXT_BYTES);
-  if (!res.ok) return res;
-  return { ok: true, text: normalizeText(res.stdout) };
+  return { ok: true, text: normalizeText(res.stdout).slice(0, maxBytes) };
 }
 
 // `pdfinfo` donne le nombre de pages et le dictionnaire /Info. Le titre qu'on y
@@ -217,6 +211,6 @@ function popplerAvailable() {
 }
 
 module.exports = {
-  extractFullText, extractFirstPage, extractFirstPages, extractInfo, renderFirstPage, popplerAvailable,
+  extractFullText, extractFirstPages, extractInfo, renderFirstPage, popplerAvailable,
   MAX_TEXT_BYTES, MAX_FIRST_PAGE_BYTES,
 };

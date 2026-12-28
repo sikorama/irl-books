@@ -10,7 +10,9 @@
 
 const path = require('path');
 const fs = require('fs');
-const { extractFullText, extractFirstPage, extractInfo, popplerAvailable } = require('./pdf-text.js');
+const {
+  extractFullText, extractFirstPages, extractInfo, popplerAvailable, MAX_FIRST_PAGE_BYTES,
+} = require('./pdf-text.js');
 const fts = require('./docs-fts.js');
 
 // Seuls ces formats ont une chaîne d'extraction. PS, DOC, PPT, CBR et compagnie
@@ -112,7 +114,9 @@ async function indexOne(db, root, doc) {
 
   // Les deux passes restantes sont indépendantes : les lancer ensemble économise
   // un aller-retour de processus par document, soit plusieurs minutes sur 1501.
-  const [first, info] = await Promise.all([extractFirstPage(abs), extractInfo(abs)]);
+  const [first, info] = await Promise.all([
+    extractFirstPages(abs, 1, MAX_FIRST_PAGE_BYTES), extractInfo(abs),
+  ]);
 
   // L'extraction a rendu la main : la fiche a pu être supprimée, ou corrigée,
   // depuis que `doc` a été lu. D'ici à la fin des écritures, tout est synchrone.

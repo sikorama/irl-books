@@ -50,10 +50,12 @@ qu'une fiche ait été **éditée à la main** est une information distincte.
 - Un rescan de routine ne touche jamais un document déjà connu (empreinte
   inchangée ⇒ rien à refaire) : pas de fonction « ré-extraire les
   métadonnées » en v1, la correction manuelle via l'UI suffit.
-- Fichier disparu (empreinte introuvable au rescan) ⇒ fiche marquée
-  **manquante**, jamais supprimée automatiquement (cohérent avec
-  `document_files.missing`). Une purge en masse pourra être ajoutée plus tard
-  si le nombre de fiches manquantes le justifie.
+- Fichier disparu (empreinte introuvable au rescan, même si un autre contenu a
+  pris son emplacement) ⇒ fiche marquée **manquante**, jamais supprimée
+  automatiquement (cohérent avec `document_files.missing`). Une purge en masse
+  pourra être ajoutée plus tard si le nombre de fiches manquantes le justifie.
+- Plusieurs fichiers de même empreinte ⇒ une seule fiche, qui garde son
+  emplacement tant que son fichier y est ; les copies sont ignorées.
 - Périmètre v1 : **PDF uniquement**. Un fichier non-PDF sous `LIBRARY_ROOT`
   n'obtient pas de fiche ; il est seulement listé dans le rapport de scan
   (même principe que les documents « sans texte exploitable » côté

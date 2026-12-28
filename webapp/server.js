@@ -16,7 +16,8 @@ const fts = require('./lib/docs-fts.js');
 const { indexDocuments, findCandidates, indexHealth } = require('./lib/text-index.js');
 const { scanNative } = require('./lib/native-scan.js');
 const deposit = require('./lib/deposit.js');
-const { deleteDocument, DeletionError } = require('./lib/deletion.js');
+const { deleteDocument } = require('./lib/deletion.js');
+const { RequestError } = require('./lib/request-error.js');
 const { extractFirstPages } = require('./lib/pdf-text.js');
 const { findIsbns } = require('./lib/isbn-detect.js');
 
@@ -875,7 +876,7 @@ async function handleDocumentsApi(req, res, url, parts) {
         status, document: documents.getDocument(db, id),
       });
     } catch (e) {
-      if (!(e instanceof deposit.DepositError)) throw e;
+      if (!(e instanceof RequestError)) throw e;
       return sendJson(res, e.status, { error: e.message });
     }
   }
@@ -917,13 +918,13 @@ async function handleDocumentsApi(req, res, url, parts) {
   if (req.method === 'GET' && parts.length === 4 && parts[3] === 'cover') {
     // Couverture d'un document natif : stockée en base, jamais sur le
     // disque. Elle est statique une fois créée, d'où le cache long.
-    const generated = documents.getCoverBlob(db, Number(parts[2]));
-    if (generated) {
+    const cover = documents.getCoverBlob(db, Number(parts[2]));
+    if (cover) {
       res.writeHead(200, {
-        'Content-Type': generated.mime,
+        'Content-Type': cover.mime,
         'Cache-Control': 'public, max-age=31536000, immutable',
       });
-      return res.end(generated.blob);
+      return res.end(cover.blob);
     }
     const abs = documents.coverPath(db, LIBRARY_ROOT, Number(parts[2]));
     if (!abs) {
@@ -994,7 +995,7 @@ async function handleDocumentsApi(req, res, url, parts) {
     try {
       deleteDocument(db, Number(parts[2]), { root: LIBRARY_ROOT, dbPath: DB_PATH });
     } catch (e) {
-      if (!(e instanceof DeletionError)) throw e;
+      if (!(e instanceof RequestError)) throw e;
       return sendJson(res, e.status, { error: e.message });
     }
     res.writeHead(204);

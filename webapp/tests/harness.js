@@ -1,8 +1,10 @@
 'use strict';
 
 // Socle des tests : le vrai serveur dans un processus séparé, avec une base, un
-// index et une bibliothèque temporaires. Les tests passent par l'API HTTP et
-// par le contenu du dossier `library`, jamais par les modules internes.
+// index et une bibliothèque temporaires. Les tests observent l'application par
+// l'API HTTP et par le contenu du dossier `library`. Les modules internes ne
+// servent qu'autour : le schéma pour préparer une base (ici), les dimensions d'une
+// image reçue (`couverture.test.js`).
 //
 //   const app = await startApp(t, { files: { 'a.pdf': makePdf({ title: 'A' }) } });
 //   await app.scan();
@@ -15,7 +17,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const { DatabaseSync } = require('node:sqlite');
 const { ensureDocumentsSchema, refreshDerived } = require('../lib/docs-db.js');
 
@@ -35,6 +37,52 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 }
 
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+// Attend que `condition`, éventuellement asynchrone, soit vraie. `what` complète
+// le message d'échec.
+async function waitUntil(condition, what) {
+  const deadline = Date.now() + 10_000;
+  while (!await condition()) {
+    if (Date.now() > deadline) throw new Error(`toujours pas : ${what}`);
+    await sleep(20);
+  }
+}
+
+// Remplace un outil de poppler par un script qui attend le feu vert avant de
+// lancer le vrai : le travail qui s'en sert s'arrête à un endroit connu. `env` va
+// à `startApp`. Options :
+//   closed     bloquer dès le départ, sans attendre `close()`
+//   only       ne bloquer que sur le fichier de ce nom
+//   readFirst  lancer le vrai outil avant l'attente, et rendre son résultat après
+function pausedTool(t, tool, { closed = false, only = null, readFirst = false } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'irl-books-outil-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const real = execFileSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).trim();
+  const hold = path.join(dir, 'hold');
+  const log = path.join(dir, 'log');
+  const wait = `echo x >> '${log}'; while [ -e '${hold}' ]; do sleep 0.02; done`;
+  const run = `'${real}' "$@"`;
+  // `-v` sert au serveur à vérifier, de façon bloquante, que l'outil existe. Le
+  // dossier effacé libère aussi le script : il ne survit pas à un test en échec.
+  fs.writeFileSync(path.join(dir, tool), `#!/bin/sh
+[ "$1" = -v ] && exec ${run}
+[ -e '${hold}' ] || exec ${run}
+${only ? `case "$* " in *'/${only} '*) ;; *) exec ${run} ;; esac` : ''}
+${readFirst ? `${run}; code=$?; ${wait}; exit $code` : `${wait}; exec ${run}`}
+`, { mode: 0o755 });
+
+  // Nombre d'appels arrêtés depuis le dernier `close()`.
+  const calls = () => fs.readFileSync(log, 'utf8').split('\n').length - 1;
+  const paused = {
+    env: { PATH: `${dir}${path.delimiter}${process.env.PATH}` },
+    calls,
+    close() { fs.writeFileSync(log, ''); fs.writeFileSync(hold, ''); },
+    open: () => fs.rmSync(hold, { force: true }),
+    reached: () => waitUntil(() => calls() > 0, `${tool} lancé`),
+  };
+  if (closed) paused.close();
+  return paused;
+}
 
 function launch({ env, preload }) {
   const args = [NO_NETWORK, ...preload].flatMap((file) => ['--require', file]);
@@ -276,4 +324,6 @@ function makePdf({ text = '', pages = 1, size = [595, 842], title, author, subje
   return Buffer.from(pdf, 'latin1');
 }
 
-module.exports = { startApp, seedDocument, makePdf };
+module.exports = {
+  startApp, seedDocument, makePdf, pausedTool, sleep, waitUntil,
+};

@@ -145,7 +145,8 @@ There are two ways to add one:
   other, and a summary gives the result of each with a button to open its record.
 - **Scan library** catalogues the PDFs already on the server's disk, wherever
   they are under the library folder. It also follows files that were renamed or
-  moved, including uploaded ones, and flags those that disappeared.
+  moved, including uploaded ones, and flags those that disappeared or whose
+  content was replaced. An extra copy of a PDF already in the library is ignored.
 
 The **Delete** button of an uploaded document permanently erases its file and its
 record. It is only offered for files stored in `Uploads/` or its subfolders.
@@ -269,7 +270,9 @@ in its own process, on a free port, with a temporary database, index and library
 - `lib/covers.js` — batch upgrade of low-resolution covers
 - `lib/epub.js`, `lib/cover-gen.js`, `lib/zip.js`, `lib/png.js` — EPUB export (Calibre)
 - `lib/native-catalog.js` — turns a PDF into a record (metadata, tags, cover); shared by scan and upload
+- `lib/record-file.js` — tells whether a record's file is still there, with its content
 - `lib/native-scan.js`, `lib/deposit.js` — library scan, PDF upload
+- `lib/deletion.js` — deletes an uploaded document; the only module that erases user files
 - `import.js` — one-time yaml+cover → SQLite import from a legacy Alexandria library
 - `server.js` — REST API + static files (HTTP, or HTTPS if `certs/` exists)
 - `gen-cert.js` — generates a local self-signed certificate (`certs/`) to enable HTTPS

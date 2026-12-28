@@ -6,46 +6,27 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
-const { startApp, seedDocument, makePdf } = require('./harness.js');
+const {
+  startApp, seedDocument, makePdf, pausedTool,
+} = require('./harness.js');
 
 // Démarre l'application avec un `pdfinfo` qui se bloque sur le fichier
 // `pause.pdf`. Le scan s'arrête donc à un point connu : l'empreinte de ce fichier
-// est calculée, sa fiche pas encore créée. Le vrai `pdfinfo` prend ensuite le relais.
-// Un dépôt n'est jamais bloqué : son fichier porte encore un nom temporaire.
+// est calculée, sa fiche pas encore créée. Un dépôt n'est jamais bloqué : son
+// fichier porte encore un nom temporaire.
 async function startPausableApp(t, options) {
-  const control = fs.mkdtempSync(path.join(os.tmpdir(), 'irl-books-pause-'));
-  const real = process.env.PATH.split(path.delimiter)
-    .map((dir) => path.join(dir, 'pdfinfo')).find((file) => fs.existsSync(file));
-  assert.ok(real, 'poppler est requis');
-  // La boucle s'arrête aussi si le dossier disparaît : rien ne survit au test.
-  fs.writeFileSync(path.join(control, 'pdfinfo'), `#!/bin/sh
-for last; do :; done
-case "$last" in
-  */pause.pdf)
-    : > '${control}/paused'
-    while [ -d '${control}' ] && [ ! -e '${control}/released' ]; do sleep 0.02; done ;;
-esac
-exec '${real}' "$@"
-`, { mode: 0o755 });
-  const app = await startApp(t, {
-    ...options, env: { PATH: `${control}${path.delimiter}${process.env.PATH}` },
-  });
-  t.after(() => fs.rmSync(control, { recursive: true, force: true }));
+  const tool = pausedTool(t, 'pdfinfo', { closed: true, only: 'pause.pdf' });
+  const app = await startApp(t, { ...options, env: tool.env });
 
   // Lance un scan, exécute `action` pendant qu'il est arrêté sur `pause.pdf`,
   // puis le laisse finir et renvoie son état final.
   app.scanDuring = async (action) => {
     assert.equal((await app.api('POST', '/api/documents/scan')).status, 202);
-    const deadline = Date.now() + 10_000;
-    while (!fs.existsSync(path.join(control, 'paused'))) {
-      if (Date.now() > deadline) throw new Error('le scan n\'atteint pas pause.pdf');
-      await new Promise((resolve) => { setTimeout(resolve, 10); });
-    }
+    await tool.reached();
     await action();
     assert.equal((await app.api('GET', '/api/documents/scan')).body.running, true);
-    fs.writeFileSync(path.join(control, 'released'), '');
+    tool.open();
     return app.waitForJob('/api/documents/scan');
   };
   return app;
@@ -100,8 +81,9 @@ for (const [where, name] of [['au même endroit', 'a.pdf'], ['sous un autre nom'
   });
 }
 
-// Ces doublons, laissés par d'anciennes éditions, se repèrent au filtre
-// « manquants » alors que leur fichier est bien sur le disque.
+// Une fiche native peut désigner le même fichier qu'une fiche Calibre. Le scan
+// n'entre pas dans les dossiers Calibre : ce doublon se repère au filtre
+// « manquants », bien que le fichier soit sur le disque.
 test('le doublon natif d\'un PDF Calibre reste marqué manquant par le scan', async (t) => {
   const dir = 'Auteur/Livre (7)';
   const pdf = makePdf({ title: 'Livre', text: 'livre' });

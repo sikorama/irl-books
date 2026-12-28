@@ -6,10 +6,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
-const { startApp, seedDocument, makePdf } = require('./harness.js');
+const {
+  startApp, seedDocument, makePdf, pausedTool,
+} = require('./harness.js');
 
 const remove = (app, id) => app.api('DELETE', `/api/documents/${id}`);
 const record = (app, id) => app.api('GET', `/api/documents/${id}`);
@@ -204,38 +204,6 @@ test('supprimer une fiche dont le fichier a disparu épargne celui qui a repris 
 });
 
 // --- Pendant un scan ou une indexation ---------------------------------------
-
-// Remplace un outil de poppler par un script qui attend le feu vert avant de
-// lancer le vrai : le travail de fond est arrêté à un endroit connu le temps de
-// supprimer. `env` va à `startApp`.
-function pausedTool(t, tool) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'irl-books-outil-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const real = execFileSync('which', [tool], { encoding: 'utf8' }).trim();
-  const closed = path.join(dir, 'closed');
-  const waiting = path.join(dir, 'waiting');
-  // `-v` sert au serveur à vérifier, de façon bloquante, que l'outil existe. Le
-  // dossier effacé libère aussi le script : il ne survit pas à un test en échec.
-  fs.writeFileSync(path.join(dir, tool), `#!/bin/sh
-if [ "$1" != "-v" ] && [ -e '${closed}' ]; then
-  : > '${waiting}'
-  while [ -e '${closed}' ]; do sleep 0.02; done
-fi
-exec '${real}' "$@"
-`, { mode: 0o755 });
-  return {
-    env: { PATH: `${dir}:${process.env.PATH}` },
-    close: () => fs.writeFileSync(closed, ''),
-    open: () => fs.rmSync(closed),
-    async reached() {
-      const deadline = Date.now() + 10_000;
-      while (!fs.existsSync(waiting)) {
-        if (Date.now() > deadline) throw new Error(`${tool} n'a pas été lancé`);
-        await new Promise((resolve) => { setTimeout(resolve, 20); });
-      }
-    },
-  };
-}
 
 // Lance le travail de fond `route`, exécute `during` pendant que l'outil est
 // arrêté, puis renvoie l'état final.

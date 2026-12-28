@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { refreshDerived } = require('./docs-db.js');
+const { transaction } = require('./transaction.js');
 const { extractInfo, renderFirstPage } = require('./pdf-text.js');
 const { generatePlaceholderCover } = require('./cover-gen.js');
 
@@ -104,8 +105,7 @@ async function describePdf(absPath, { fileName, vocab, withCover = true }) {
 // à LIBRARY_ROOT, `fileName`, `size`, `mtime` (cf. `formatMtime`). Synchrone et
 // en une transaction : jamais de fiche sans fichier, même si l'insertion échoue.
 function insertNative(db, { file, hash, description }) {
-  db.exec('BEGIN');
-  try {
+  return transaction(db, () => {
     const inserted = db.prepare(`
       INSERT INTO documents
         (calibre_id, dir, cover_name, title, authors, tags, pages,
@@ -131,22 +131,15 @@ function insertNative(db, { file, hash, description }) {
       document_id: id, file_name: file.fileName, file_size: file.size, file_mtime: file.mtime,
     });
     refreshDerived(db, id);
-    db.exec('COMMIT');
     return id;
-  } catch (e) {
-    // Sur disque plein, SQLite a pu annuler la transaction de lui-même : l'échec
-    // du ROLLBACK ne doit pas masquer l'erreur d'origine.
-    try { db.exec('ROLLBACK'); } catch { /* déjà annulée */ }
-    throw e;
-  }
+  });
 }
 
-// Rattache une fiche native à un nouvel emplacement de son fichier, qui n'est
-// donc plus manquant. Rien d'autre ne change : les corrections sont conservées.
-// Même `file` et mêmes garanties que `insertNative`.
+// Rattache une fiche native à l'emplacement de son fichier, nouveau ou non : il
+// n'est donc plus manquant. Rien d'autre ne change : les corrections sont
+// conservées. Même `file` et mêmes garanties que `insertNative`.
 function relocateNative(db, id, file) {
-  db.exec('BEGIN');
-  try {
+  transaction(db, () => {
     db.prepare('UPDATE documents SET dir = @dir WHERE id = @id').run({ id, dir: file.dir });
     db.prepare(`
       UPDATE document_files SET file_name = @file_name, file_size = @file_size,
@@ -156,11 +149,7 @@ function relocateNative(db, id, file) {
       id, file_name: file.fileName, file_size: file.size, file_mtime: file.mtime,
     });
     refreshDerived(db, id);
-    db.exec('COMMIT');
-  } catch (e) {
-    try { db.exec('ROLLBACK'); } catch { /* déjà annulée, cf. insertNative */ }
-    throw e;
-  }
+  });
 }
 
 module.exports = {

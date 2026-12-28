@@ -9,14 +9,8 @@ const path = require('path');
 const fts = require('./docs-fts.js');
 const { depositPath } = require('./deposit-dir.js');
 const { formatMtime } = require('./native-catalog.js');
-
-// Refus prévu, avec le code HTTP et un message destinés à l'utilisateur.
-class DeletionError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
+const { RequestError } = require('./request-error.js');
+const { transaction } = require('./transaction.js');
 
 const isWithin = (dir, target) => target.startsWith(dir + path.sep);
 
@@ -88,7 +82,7 @@ function eraseFile(target) {
     fs.unlinkSync(target);
   } catch (e) {
     if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return; // déjà absent : c'est le but
-    throw new DeletionError(500, `The file could not be deleted (${e.code}): ${target}`);
+    throw new RequestError(500, `The file could not be deleted (${e.code}): ${target}`);
   }
 }
 
@@ -96,27 +90,22 @@ function eraseFile(target) {
 // fichier sans sa fiche, ou l'inverse.
 function deleteDocument(db, id, { root, dbPath }) {
   if (!db.prepare('SELECT 1 FROM documents WHERE id = ?').get(id)) {
-    throw new DeletionError(404, 'not found');
+    throw new RequestError(404, 'not found');
   }
   const target = deletableFile(db, root, id);
   if (!target) {
-    throw new DeletionError(403, 'Only documents stored in the upload folder can be deleted.');
+    throw new RequestError(403, 'Only documents stored in the upload folder can be deleted.');
   }
 
   fts.attachFts(db, dbPath);
   // Le verrou est pris avant d'effacer : une base occupée par un autre processus
   // (`index-text.js`, `scan-native.js`) doit se voir tant que rien n'est perdu.
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  transaction(db, () => {
     if (!belongsToAnother(db, id, target)) eraseFile(target);
     fts.removeDocument(db, id);
     db.prepare('DELETE FROM document_files WHERE document_id = ?').run(id);
     db.prepare('DELETE FROM documents WHERE id = ?').run(id);
-    db.exec('COMMIT');
-  } catch (e) {
-    try { db.exec('ROLLBACK'); } catch { /* déjà annulée */ }
-    throw e;
-  }
+  }, { immediate: true });
 }
 
-module.exports = { deletableFile, deleteDocument, DeletionError };
+module.exports = { deletableFile, deleteDocument };

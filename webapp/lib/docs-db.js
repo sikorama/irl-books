@@ -157,9 +157,9 @@ function ensureDocumentsSchema(db) {
   normalizeLanguages(db);
 }
 
-// Des bases portent encore l'origine `manual`, qu'une édition écrivait à la place
-// de la vraie. L'identifiant Calibre suffit à la retrouver. Sans effet sur une
-// base déjà réparée : plus rien n'écrit `manual`.
+// `manual` n'est pas une origine : c'est une fiche éditée dont l'origine n'est pas
+// notée. L'identifiant Calibre suffit à la retrouver. Rien n'écrit cette valeur :
+// sans effet sur une base qui ne la contient pas.
 function repairOrigins(db) {
   db.exec(`
     UPDATE documents

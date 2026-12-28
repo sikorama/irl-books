@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
-const { startApp, makePdf } = require('./harness.js');
+const { startApp, makePdf, waitUntil } = require('./harness.js');
 
 const FAULTS = path.join(__dirname, 'faults.js');
 const withFault = (name) => ({ preload: [FAULTS], env: { FAULT: name } });
@@ -16,14 +16,6 @@ const withFault = (name) => ({ preload: [FAULTS], env: { FAULT: name } });
 async function assertNothingKept(app) {
   assert.deepEqual(app.libraryFiles(), []);
   assert.deepEqual(await app.documents(), []);
-}
-
-async function waitUntil(condition, what) {
-  const deadline = Date.now() + 10_000;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error(`toujours pas : ${what}`);
-    await new Promise((resolve) => { setTimeout(resolve, 20); });
-  }
 }
 
 // Commence un envoi sans le finir, et rend la main quand le serveur a commencé

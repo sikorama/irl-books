@@ -5,49 +5,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
 const { DatabaseSync } = require('node:sqlite');
-const { startApp, makePdf } = require('./harness.js');
-
-const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
-
-async function waitUntil(condition, what) {
-  const deadline = Date.now() + 10_000;
-  while (!await condition()) {
-    if (Date.now() > deadline) throw new Error(`toujours pas : ${what}`);
-    await sleep(20);
-  }
-}
-
-// Un `pdftotext` qui retient chaque extraction jusqu'à `release()`, puis fait le
-// vrai travail : l'indexation reste en cours aussi longtemps que le test le veut.
-// `readFirst` : le fichier est lu avant l'attente, et son texte rendu après.
-// La boucle s'arrête aussi quand le dossier est effacé : aucun processus ne reste.
-function slowPdftotext(t, { readFirst = false } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'irl-books-pdftotext-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const real = execFileSync('sh', ['-c', 'command -v pdftotext'], { encoding: 'utf8' }).trim();
-  const hold = path.join(dir, 'hold');
-  const log = path.join(dir, 'log');
-  fs.writeFileSync(hold, '');
-  fs.writeFileSync(log, '');
-  // `-v` ne sert qu'à vérifier que l'outil est là.
-  const wait = `echo extraction >> '${log}'; while [ -e '${hold}' ]; do sleep 0.02; done`;
-  const run = `'${real}' "$@"`;
-  fs.writeFileSync(path.join(dir, 'pdftotext'), `#!/bin/sh
-[ "$1" = -v ] && exec ${run}
-${readFirst ? `${run}; code=$?; ${wait}; exit $code` : `${wait}; exec ${run}`}
-`, { mode: 0o755 });
-  const extractions = () => fs.readFileSync(log, 'utf8').split('\n').length - 1;
-  return {
-    env: { PATH: `${dir}:${process.env.PATH}` },
-    extractions,
-    started: () => extractions() > 0,
-    release: () => fs.rmSync(hold, { force: true }),
-  };
-}
+const {
+  startApp, makePdf, pausedTool, sleep, waitUntil,
+} = require('./harness.js');
 
 // Identifiants des documents dont le contenu contient `word`.
 async function searchText(app, word) {
@@ -68,18 +30,18 @@ test('un document déposé se retrouve par un mot de son texte', async (t) => {
 });
 
 test('la réponse au dépôt n\'attend pas l\'indexation', async (t) => {
-  const slow = slowPdftotext(t);
+  const slow = pausedTool(t, 'pdftotext', { closed: true });
   const app = await startApp(t, { env: slow.env });
   const { status, body } = await app.deposit('a.pdf', makePdf({ title: 'A', text: 'ornithorynque' }));
   assert.equal(status, 201);
   assert.equal(body.document.indexed, false);
-  await waitUntil(slow.started, 'extraction commencée');
-  slow.release();
+  await slow.reached();
+  slow.open();
   await waitForText(app, 'ornithorynque');
 });
 
 test('un dépôt pendant une indexation est indexé à sa suite', async (t) => {
-  const slow = slowPdftotext(t);
+  const slow = pausedTool(t, 'pdftotext', { closed: true });
   const app = await startApp(t, {
     env: slow.env,
     files: {
@@ -89,12 +51,12 @@ test('un dépôt pendant une indexation est indexé à sa suite', async (t) => {
   });
   await app.scan();
   await app.api('POST', '/api/documents/index');
-  await waitUntil(slow.started, 'extraction commencée');
+  await slow.reached();
 
   const { body } = await app.deposit('a.pdf', makePdf({ title: 'A', text: 'ornithorynque' }));
   await sleep(300);
-  assert.equal(slow.extractions(), 1, 'le dépôt attend la fin de l\'indexation en cours');
-  slow.release();
+  assert.equal(slow.calls(), 1, 'le dépôt attend la fin de l\'indexation en cours');
+  slow.open();
 
   const job = await app.waitForJob('/api/documents/index');
   assert.deepEqual([job.error, job.total, job.indexed, job.failed], [null, 2, 2, 0]);
@@ -103,14 +65,14 @@ test('un dépôt pendant une indexation est indexé à sa suite', async (t) => {
 });
 
 test('lancer une indexation juste après un dépôt ne provoque pas d\'erreur', async (t) => {
-  const slow = slowPdftotext(t);
+  const slow = pausedTool(t, 'pdftotext', { closed: true });
   const app = await startApp(t, { env: slow.env });
   const { body } = await app.deposit('a.pdf', makePdf({ title: 'A', text: 'ornithorynque' }));
-  await waitUntil(slow.started, 'extraction commencée');
+  await slow.reached();
 
   const { status } = await app.api('POST', '/api/documents/index');
   assert.equal(status, 202);
-  slow.release();
+  slow.open();
 
   const job = await app.waitForJob('/api/documents/index');
   assert.deepEqual([job.error, job.failed], [null, 0]);
@@ -149,14 +111,14 @@ test('sans poppler, le document déposé reste à indexer', async (t) => {
 });
 
 test('serveur arrêté avant l\'indexation : la suivante reprend le document', async (t) => {
-  const slow = slowPdftotext(t);
+  const slow = pausedTool(t, 'pdftotext', { closed: true });
   const app = await startApp(t, { env: slow.env });
   await app.deposit('a.pdf', makePdf({ title: 'A', text: 'ornithorynque' }));
   await app.deposit('b.pdf', makePdf({ title: 'B', text: 'babouin' }));
-  await waitUntil(slow.started, 'extraction commencée');
+  await slow.reached();
 
   await app.restart();
-  slow.release();
+  slow.open();
 
   assert.equal((await app.api('GET', '/api/documents/index')).body.pending, 2);
   await app.api('POST', '/api/documents/index');
@@ -190,16 +152,16 @@ for (const readFirst of [false, true]) {
   const when = readFirst ? 'après' : 'avant';
 
   test(`déposés puis supprimés, fichier effacé ${when} sa lecture : absents de l'index`, async (t) => {
-    const slow = slowPdftotext(t, { readFirst });
+    const slow = pausedTool(t, 'pdftotext', { closed: true, readFirst });
     const app = await startApp(t, { env: slow.env });
     const during = (await app.deposit('a.pdf', makePdf({ title: 'A', text: 'ornithorynque' }))).body.document;
-    await waitUntil(slow.started, 'extraction commencée');
+    await slow.reached();
     const waiting = (await app.deposit('b.pdf', makePdf({ title: 'B', text: 'babouin' }))).body.document;
     await app.deposit('c.pdf', makePdf({ title: 'C', text: 'cachalot' }));
 
     deleteBehindServer(app, during);
     deleteBehindServer(app, waiting);
-    slow.release();
+    slow.open();
 
     await waitForText(app, 'cachalot'); // déposé en dernier, donc indexé en dernier
     assert.equal(await indexSize(app), 1);
@@ -207,7 +169,7 @@ for (const readFirst of [false, true]) {
   });
 
   test(`supprimé pendant une indexation lancée à la main, fichier effacé ${when} sa lecture`, async (t) => {
-    const slow = slowPdftotext(t, { readFirst });
+    const slow = pausedTool(t, 'pdftotext', { closed: true, readFirst });
     const app = await startApp(t, {
       env: slow.env, files: { 'x.pdf': makePdf({ title: 'X', text: 'xylophone' }) },
     });
@@ -215,9 +177,9 @@ for (const readFirst of [false, true]) {
     const [{ id }] = await app.documents();
     const doc = (await app.api('GET', `/api/documents/${id}`)).body;
     await app.api('POST', '/api/documents/index');
-    await waitUntil(slow.started, 'extraction commencée');
+    await slow.reached();
     deleteBehindServer(app, doc);
-    slow.release();
+    slow.open();
 
     const job = await app.waitForJob('/api/documents/index');
     assert.deepEqual([job.error, job.indexed, job.failed, job.log], [null, 0, 0, []]);
@@ -226,12 +188,12 @@ for (const readFirst of [false, true]) {
 }
 
 test('titre corrigé pendant l\'indexation : c\'est le nouveau qui se retrouve', async (t) => {
-  const slow = slowPdftotext(t);
+  const slow = pausedTool(t, 'pdftotext', { closed: true });
   const app = await startApp(t, { env: slow.env });
   const { id } = (await app.deposit('a.pdf', makePdf({ title: 'Brouillon', text: 'ornithorynque' }))).body.document;
-  await waitUntil(slow.started, 'extraction commencée');
+  await slow.reached();
   await app.api('PATCH', `/api/documents/${id}`, { title: 'Monotrèmes' });
-  slow.release();
+  slow.open();
 
   await waitForText(app, 'ornithorynque');
   assert.deepEqual(await searchText(app, 'monotremes'), [id]);

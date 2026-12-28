@@ -6,11 +6,14 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const documents = require('./documents.js');
 const { DEPOSIT_DIR, depositPath } = require('./deposit-dir.js');
 const {
-  formatMtime, hashFile, loadTagVocabulary, describePdf, insertNative, relocateNative,
+  formatMtime, loadTagVocabulary, describePdf, insertNative, relocateNative,
 } = require('./native-catalog.js');
+const {
+  recordFile, recordFileByHash, holdsContent, sameState,
+} = require('./record-file.js');
+const { RequestError } = require('./request-error.js');
 
 const MAX_BYTES = Number(process.env.DEPOSIT_MAX_BYTES) > 0
   ? Math.trunc(Number(process.env.DEPOSIT_MAX_BYTES))
@@ -29,18 +32,14 @@ const SIGNATURE_WINDOW = 1024;
 // laisse la place au suffixe « (n) » et à l'extension.
 const MAX_BASE_BYTES = 200;
 
+// Chaque reprise suppose que la fiche ou son fichier a changé pendant la lecture.
+// Seul un fichier réécrit en continu épuise ces essais.
+const MAX_ATTEMPTS = 10;
+
 // Le point initial cache le fichier au scan. Le motif est assez précis pour que
 // le nettoyage du démarrage ne touche jamais un fichier de l'utilisateur.
 const partialName = () => `.deposit-${crypto.randomUUID()}.part`;
 const PARTIAL_RE = /^\.deposit-[0-9a-f-]{36}\.part$/;
-
-// Refus prévu, avec le code HTTP et un message destinés à l'utilisateur.
-class DepositError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
 
 // Le nom vient du réseau : il est ramené à un nom de fichier simple, sans
 // chemin (y compris à la Windows) ni caractère de contrôle, jamais caché.
@@ -61,16 +60,16 @@ function checkRequest(req, name) {
   // navigateur : il déclenche un contrôle CORS préalable, qui échoue.
   const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   if (type !== 'application/pdf') {
-    throw new DepositError(415, 'Only PDF files are accepted (Content-Type: application/pdf).');
+    throw new RequestError(415, 'Only PDF files are accepted (Content-Type: application/pdf).');
   }
-  if (!name || !name.trim()) throw new DepositError(400, 'File name missing.');
+  if (!name || !name.trim()) throw new RequestError(400, 'File name missing.');
   if (Number(req.headers['content-length']) > MAX_BYTES) throw tooLarge();
 }
 
 function tooLarge() {
   const mb = MAX_BYTES / 1024 ** 2;
   const limit = mb >= 1024 ? `${+(mb / 1024).toFixed(1)} GB` : `${+mb.toFixed(1)} MB`;
-  return new DepositError(413, `File too large (limit: ${limit}).`);
+  return new RequestError(413, `File too large (limit: ${limit}).`);
 }
 
 function ensureDepositDir(root) {
@@ -79,7 +78,7 @@ function ensureDepositDir(root) {
     // en créer une vide à sa place.
     fs.mkdirSync(depositPath(root));
   } catch (e) {
-    if (e.code === 'ENOENT') throw new DepositError(500, `Library folder not found: ${path.resolve(root)}`);
+    if (e.code === 'ENOENT') throw new RequestError(500, `Library folder not found: ${path.resolve(root)}`);
     if (e.code !== 'EEXIST') throw e;
   }
 }
@@ -115,16 +114,7 @@ async function receive(req, tmpPath) {
 }
 
 function checkSignature(head) {
-  if (!head.includes(SIGNATURE)) throw new DepositError(400, 'This file is not a PDF.');
-}
-
-// Fiche native déjà connue pour ce contenu, ou null. La présence du fichier est lue sur
-// le disque : le marqueur `missing` de la base date du dernier scan.
-function findKnown(db, root, hash) {
-  const row = db.prepare('SELECT id FROM documents WHERE content_hash = ?').get(hash);
-  if (!row) return null;
-  const file = documents.filePath(db, root, row.id, 'PDF');
-  return { id: row.id, present: !!file && fs.existsSync(file.abs) };
+  if (!head.includes(SIGNATURE)) throw new RequestError(400, 'This file is not a PDF.');
 }
 
 // Fiche Calibre dont le PDF, présent sur le disque, a ce contenu, ou null. Ces
@@ -137,13 +127,26 @@ async function findCalibre(db, root, { hash, size }) {
      ORDER BY d.id
   `).all(size);
   for (const { id } of rows) {
-    const file = documents.filePath(db, root, id, 'PDF');
-    // Un fichier absent ou illisible ne prouve pas que le contenu est là : le
-    // dépôt continue.
-    const found = file && await hashFile(file.abs).catch(() => null);
-    if (found === hash) return id;
+    const record = recordFile(db, root, id);
+    if (record && await holdsContent(record, hash)) return record;
   }
   return null;
+}
+
+// Fiche déjà connue pour ce contenu, ou null. `present` : son fichier est sur le
+// disque et porte ce contenu. Le marqueur `missing` de la base date du dernier
+// scan, et un autre PDF a pu prendre le nom du fichier : seule la lecture tranche.
+async function findKnown(db, root, { hash, size }) {
+  const native = recordFileByHash(db, root, hash);
+  if (native) return { record: native, native: true, present: await holdsContent(native) };
+  const calibre = await findCalibre(db, root, { hash, size });
+  return calibre && { record: calibre, native: false, present: true };
+}
+
+// Ce que `findKnown` a lu vaut-il encore ?
+function isCurrent(db, root, hash, known) {
+  const now = recordFileByHash(db, root, hash) || (known && recordFile(db, root, known.record.id));
+  return sameState(now, known && known.record);
 }
 
 // Donne au fichier temporaire son nom définitif, suffixé « (2) », « (3) »… s'il
@@ -169,23 +172,28 @@ function moveIntoPlace(tmpPath, dirAbs, { base, ext }) {
   }
 }
 
-// Doublon, renommage et insertion s'enchaînent sans rendre la main : ni un autre
-// dépôt ni un scan ne peuvent s'intercaler entre la vérification et l'écriture.
-// `calibreId` vient de `findCalibre`, trop lent pour être appelé ici.
+// Vérification, renommage et insertion s'enchaînent sans rendre la main : ni un
+// autre dépôt ni un scan ne peuvent s'intercaler. `known` vient de `findKnown`,
+// trop lent pour être appelé ici ; s'il est périmé, rien n'est fait et le
+// résultat est `null`.
 function catalogue(db, {
-  root, tmpPath, name, hash, calibreId, description,
+  root, tmpPath, name, hash, known, description,
 }) {
-  const known = findKnown(db, root, hash);
-  if (known && known.present) return { status: 'duplicate', id: known.id };
-  if (!known && calibreId) return { status: 'duplicate', id: calibreId };
+  if (!isCurrent(db, root, hash, known)) return null;
+  if (known && known.present) {
+    const { id, missing, file } = known.record;
+    // Le fichier est revenu depuis le scan qui l'a déclaré manquant.
+    if (known.native && missing) relocateNative(db, id, file);
+    return { status: 'duplicate', id };
+  }
 
   const { fileName, dest } = moveIntoPlace(tmpPath, depositPath(root), name);
   try {
     const stat = fs.statSync(dest);
     const file = { dir: DEPOSIT_DIR, fileName, size: stat.size, mtime: formatMtime(stat.mtime) };
     if (known) {
-      relocateNative(db, known.id, file);
-      return { status: 'restored', id: known.id };
+      relocateNative(db, known.record.id, file);
+      return { status: 'restored', id: known.record.id };
     }
     return { status: 'added', id: insertNative(db, { file, hash, description }) };
   } catch (e) {
@@ -198,10 +206,10 @@ function catalogue(db, {
 function explain(e, root) {
   const SQLITE_FULL = 13;
   if (e.code === 'ENOSPC' || e.code === 'EDQUOT' || e.errcode === SQLITE_FULL) {
-    return new DepositError(507, 'The server disk is full: the file was not added.');
+    return new RequestError(507, 'The server disk is full: the file was not added.');
   }
   if (e.code === 'EACCES' || e.code === 'EPERM' || e.code === 'EROFS') {
-    return new DepositError(500, `The upload folder is not writable: ${depositPath(root)}`);
+    return new RequestError(500, `The upload folder is not writable: ${depositPath(root)}`);
   }
   return e;
 }
@@ -209,7 +217,7 @@ function explain(e, root) {
 // Reçoit le PDF porté par la requête `req` et le catalogue. Renvoie
 // `{ status, id }` : `added`, `duplicate` avec la fiche existante, ou `restored`
 // si le fichier manquait à une fiche native et lui a été rattaché. Un refus est
-// une `DepositError` ; dans tous les cas d'échec, rien ne reste sur le disque.
+// une `RequestError` ; dans tous les cas d'échec, rien ne reste sur le disque.
 async function depositPdf(db, req, { root, name }) {
   let tmpPath = null;
   req.on('error', () => {}); // une coupure est vue par `receive` ; après, elle est sans effet
@@ -223,17 +231,20 @@ async function depositPdf(db, req, { root, name }) {
     req.setTimeout(0);
 
     const { size } = await fs.promises.stat(tmpPath);
-    const calibreId = await findCalibre(db, root, { hash, size });
-
     const safe = safeName(name);
     const description = await describePdf(tmpPath, {
       fileName: safe.base + safe.ext, vocab: loadTagVocabulary(db),
     });
-    return catalogue(db, {
-      root, tmpPath, name: safe, hash, calibreId, description,
-    });
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      const known = await findKnown(db, root, { hash, size });
+      const result = catalogue(db, {
+        root, tmpPath, name: safe, hash, known, description,
+      });
+      if (result) return result;
+    }
+    throw new RequestError(503, 'The file of the existing record keeps changing. Try again later.');
   } catch (e) {
-    if (req.destroyed && !req.complete) throw new DepositError(400, 'Upload interrupted.');
+    if (req.destroyed && !req.complete) throw new RequestError(400, 'Upload interrupted.');
     // Le reste de l'envoi est lu et jeté : fermer la connexion tout de suite
     // ferait perdre la réponse au navigateur, qui n'afficherait qu'une erreur réseau.
     req.resume();
@@ -264,5 +275,5 @@ function removePartials(root) {
 }
 
 module.exports = {
-  depositPdf, removePartials, DepositError, DEPOSIT_DIR, MAX_BYTES,
+  depositPdf, removePartials, DEPOSIT_DIR, MAX_BYTES,
 };
