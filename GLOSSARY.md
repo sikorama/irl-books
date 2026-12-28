@@ -45,7 +45,7 @@ qu'une fiche ait été **éditée à la main** est une information distincte.
 - L'application n'écrit de fichiers que dans le **dossier de dépôt**. Partout
   ailleurs sous `LIBRARY_ROOT`, elle est en **lecture seule** : jamais de
   renommage, déplacement ou écriture de fichier utilisateur. Toute donnée
-  dérivée (couverture générée, cache) vit dans `library.db` ou un dossier de
+  dérivée (couverture, cache) vit dans `library.db` ou un dossier de
   travail séparé, jamais mêlée aux PDF de l'utilisateur.
 - Un rescan de routine ne touche jamais un document déjà connu (empreinte
   inchangée ⇒ rien à refaire) : pas de fonction « ré-extraire les
