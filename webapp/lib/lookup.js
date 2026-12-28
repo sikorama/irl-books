@@ -369,7 +369,9 @@ function mergeSources(sources) {
   return merged;
 }
 
-async function lookupIsbn(isbn) {
+// `cover: false` évite de télécharger une couverture dont l'appelant n'a pas
+// l'usage ; la réponse n'a alors pas de `cover_base64`.
+async function lookupIsbn(isbn, { cover = true } = {}) {
   const clean = cleanIsbn(isbn);
   if (!clean) return { found: false };
   const variants = isbnVariants(clean);
@@ -389,7 +391,7 @@ async function lookupIsbn(isbn) {
     authors: merged.authors,
     publisher: merged.publisher,
     publishing_year: merged.publishing_year,
-    cover_base64: await fetchCover(merged.cover),
+    ...(cover ? { cover_base64: await fetchCover(merged.cover) } : {}),
   };
 }
 
@@ -549,6 +551,8 @@ module.exports = {
   googleBooksCover,
   openLibraryCoverUrl,
   cleanIsbn,
+  isbn10to13,
+  isbn13to10,
   describeError,
   isbnVariants,
   googleBooksPaused,

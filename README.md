@@ -29,7 +29,8 @@ source of truth — no external database or build step needed.
 
 ### ISBN lookup sources
 
-Scanning or typing an ISBN queries three free catalogs in parallel and merges
+Scanning or typing an ISBN, or clicking “Find metadata by ISBN” on a PDF's
+record, queries three free catalogs in parallel and merges
 the answers field by field, in this order of precedence:
 
 | Source | Covers? | Notes |
@@ -252,6 +253,7 @@ in its own process, on a free port, with a temporary database, index and library
 - `lib/db.js` — SQLite schema and connection
 - `lib/categorize.js` — keyword-based genre auto-categorization
 - `lib/lookup.js` — ISBN metadata + cover retrieval (BnF, Open Library, Google Books)
+- `lib/isbn-detect.js` — finds the ISBNs printed in a PDF's text
 - `lib/image.js` — image format/dimension sniffing from raw bytes (no dependency)
 - `lib/covers.js` — batch upgrade of low-resolution covers
 - `lib/epub.js`, `lib/cover-gen.js`, `lib/zip.js`, `lib/png.js` — EPUB export (Calibre)

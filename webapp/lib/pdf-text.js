@@ -141,6 +141,13 @@ async function extractFirstPage(absPath) {
   return { ok: true, text: normalizeText(res.stdout).slice(0, MAX_FIRST_PAGE_BYTES) };
 }
 
+// Les pages de titre et de copyright, où un livre porte son ISBN.
+async function extractFirstPages(absPath, count) {
+  const res = await runPoppler('pdftotext', ['-q', '-f', '1', '-l', String(count), '-enc', 'UTF-8', absPath, '-'], MAX_TEXT_BYTES);
+  if (!res.ok) return res;
+  return { ok: true, text: normalizeText(res.stdout) };
+}
+
 // `pdfinfo` donne le nombre de pages et le dictionnaire /Info. Le titre qu'on y
 // trouve est très souvent inutilisable (« Microsoft Word - doc1.doc »), d'où son
 // exploitation prudente en phase 4 ; le nombre de pages, lui, est fiable.
@@ -171,6 +178,6 @@ function popplerAvailable() {
 }
 
 module.exports = {
-  extractFullText, extractFirstPage, extractInfo, popplerAvailable,
+  extractFullText, extractFirstPage, extractFirstPages, extractInfo, popplerAvailable,
   MAX_TEXT_BYTES, MAX_FIRST_PAGE_BYTES,
 };
