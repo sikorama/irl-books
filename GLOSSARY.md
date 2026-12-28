@@ -20,9 +20,9 @@ rejeté, avec repli sur le nom de fichier. Ne pas confondre avec l'
 page 1 — heuristique jamais implémentée, hors périmètre du scanner natif).
 
 **Index plein texte**
-`docs-fts.db` (FTS5, alimenté par `pdftotext` via `index-text.js`), déjà
-existant et déjà branché dans l'UI (`GET /api/documents?q=`). Hors périmètre
-du chantier « scanner natif » — reste tel quel, sans dépendre de Calibre.
+`docs-fts.db` (FTS5, alimenté par `pdftotext`), interrogé par
+`GET /api/documents?q=…&in_text=1`. Un document déposé y entre de lui-même ;
+les autres, par une indexation lancée depuis l'UI ou par `index-text.js`.
 
 ## Dépôt (documents)
 
@@ -76,7 +76,10 @@ qu'une fiche ait été **éditée à la main** est une information distincte.
   est dans le dossier de dépôt. Ailleurs, l'application n'efface rien.
 - **Métadonnées par ISBN** : proposées à côté des valeurs actuelles, jamais
   appliquées sans choix de l'utilisateur.
-- **Index plein texte des dépôts** : automatique, en arrière-plan.
+- **Index plein texte des dépôts** : automatique, en arrière-plan, à la suite
+  d'une indexation en cours. Un échec est noté sur la fiche (`text_error`). Un
+  dépôt encore en attente à l'arrêt du serveur est repris par l'indexation
+  suivante, pas au redémarrage.
 - Le site n'a **pas d'authentification** : il n'est joignable que depuis le
   réseau local. L'exposer sur Internet demande de revoir ce choix.
 - **Couverture** : page 1 du PDF pour tout nouveau document natif (dépôt ou
@@ -87,5 +90,3 @@ qu'une fiche ait été **éditée à la main** est une information distincte.
   (insensible à la casse) un tag déjà présent ailleurs dans `documents.tags`
   (Calibre + natif confondus) est repris ; tout fragment sans correspondance
   est jeté silencieusement — jamais de nouveau tag inventé.
-- **Index plein texte** (`docs-fts.db`) : existant, déjà branché dans l'UI,
-  hors périmètre — non touché par ce chantier.
