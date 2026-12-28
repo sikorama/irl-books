@@ -4,3 +4,4 @@ calibre-export
 db-alexandria
 webapp/certs
 webapp/library.db
+webapp/tests

@@ -93,7 +93,8 @@ window.DocDetail = (() => {
             <span>${formatSize(doc.size)}</span>
             ${doc.pages ? `<span>${doc.pages} pages</span>` : ''}
             <span>added ${escapeHtml((doc.created_at || '').slice(0, 10))}</span>
-            <span>metadata: ${escapeHtml(doc.meta_source || '—')}</span>
+            <span>origin: ${escapeHtml(doc.meta_source || '—')}</span>
+            <span class="doc-edited${doc.edited ? '' : ' hidden'}">edited by hand</span>
             ${doc.indexed ? '<span>indexed</span>' : ''}
           </div>
           ${doc.comments ? `<div class="field-row full doc-comments">${escapeHtml(doc.comments)}</div>` : ''}
@@ -118,6 +119,9 @@ window.DocDetail = (() => {
           throw new Error(err.error || `Not saved (HTTP ${saveRes.status})`);
         }
         Object.assign(doc, await saveRes.json());
+        // Le panneau n'est pas redessiné après une écriture : la première
+        // édition doit faire apparaître le marqueur tout de suite.
+        container.querySelector('.doc-edited').classList.toggle('hidden', !doc.edited);
         statusEl.textContent = 'Saved ✓';
         if (onSaved) await onSaved(patch, doc);
       } catch (err) {

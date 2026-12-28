@@ -11,7 +11,7 @@ const DOCUMENT_COLUMNS = `
   id, calibre_id, dir, cover_name, cover_blob IS NOT NULL AS has_cover_blob,
   title, authors, series, series_index,
   publisher, pubdate, pub_year, language, isbn, doi, identifiers, pages,
-  tags, genre, rating, notes, comments, redd, meta_source,
+  tags, genre, rating, notes, comments, redd, meta_source, edited,
   primary_format, primary_size, file_count, missing_count, text_indexed_at,
   created_at, updated_at
 `;
@@ -63,6 +63,7 @@ function rowToDocument(row) {
     comments: stripHtml(row.comments),
     redd: !!row.redd,
     meta_source: row.meta_source,
+    edited: !!row.edited,
     format: row.primary_format,
     size: row.primary_size,
     file_count: row.file_count,
@@ -353,10 +354,9 @@ function updateDocument(db, id, payload) {
     return { error: 'Title cannot be empty.' };
   }
 
-  // Toute édition manuelle marque la fiche : l'import Calibre relancé avec
-  // --refresh-meta n'a alors plus de raison de la considérer comme intacte, et
-  // la phase de réparation automatique saura qu'elle a été validée à la main.
-  sets.push("meta_source = 'manual'", "updated_at = datetime('now')");
+  // L'édition se note à part : `meta_source` dit d'où vient la fiche, et le scan
+  // s'en sert pour la reconnaître. La modifier ici la lui ferait perdre de vue.
+  sets.push('edited = 1', "updated_at = datetime('now')");
   db.prepare(`UPDATE documents SET ${sets.join(', ')} WHERE id = @id`).run(params);
   return { document: getDocument(db, id) };
 }

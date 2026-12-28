@@ -201,6 +201,16 @@ The same job is available from ⚙️ Settings → *Cover quality*, with a progr
 bar and a stop button. It runs server-side, so leaving or reloading the page
 doesn't interrupt it — reopening Settings reattaches to the running job.
 
+## Tests
+
+```bash
+cd webapp && node --test
+```
+
+No dependency to install and no network access. Each test starts the real server
+in its own process, on a free port, with a temporary database, index and library.
+`poppler-utils` must be installed (`pdfinfo`, `pdftotext`).
+
 ## Project structure
 
 - `lib/yaml-lite.js` — parser for Alexandria's YAML format (not a general-purpose YAML library)
@@ -213,5 +223,6 @@ doesn't interrupt it — reopening Settings reattaches to the running job.
 - `import.js` — one-time yaml+cover → SQLite import from a legacy Alexandria library
 - `server.js` — REST API + static files (HTTP, or HTTPS if `certs/` exists)
 - `gen-cert.js` — generates a local self-signed certificate (`certs/`) to enable HTTPS
+- `tests/` — HTTP API tests (`tests/harness.js` starts the server and generates PDFs)
 - `public/` — front-end (vanilla HTML/CSS/JS, no build step)
 - `public/vendor/` — vendored third-party libraries (ZXing, for barcode scanning)

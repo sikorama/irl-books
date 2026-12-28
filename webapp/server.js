@@ -1428,9 +1428,11 @@ function localNetworkAddresses() {
 }
 
 server.listen(PORT, () => {
-  console.log(`IRL-Books: ${protocol}://localhost:${PORT}`);
+  // Le port réel, pas celui demandé : avec PORT=0, c'est le système qui choisit.
+  const { port } = server.address();
+  console.log(`IRL-Books: ${protocol}://localhost:${port}`);
   for (const addr of localNetworkAddresses()) {
-    console.log(`  reachable on the network: ${protocol}://${addr}:${PORT}`);
+    console.log(`  reachable on the network: ${protocol}://${addr}:${port}`);
   }
   if (!useHttps) {
     if (ARGS.forceHttp && hasCert) {

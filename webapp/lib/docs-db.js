@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS documents (
   comments TEXT,
   redd INTEGER NOT NULL DEFAULT 0,
   meta_source TEXT,
+  edited INTEGER NOT NULL DEFAULT 0,
   primary_format TEXT,
   primary_size INTEGER,
   file_count INTEGER NOT NULL DEFAULT 0,
@@ -73,9 +74,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_calibre
 -- Un dossier = un document, vrai pour la convention Calibre (un livre par
 -- dossier) mais pas pour le scan natif : l'utilisateur peut ranger plusieurs
 -- PDF dans le même dossier. L'unicité ne s'applique donc qu'aux fiches non
--- natives (Calibre, ou une fiche Calibre éditée à la main derrière
--- meta_source = manual) ; l'identité d'un document natif est son
--- content_hash, pas son dossier.
+-- natives ; l'identité d'un document natif est son content_hash, pas son
+-- dossier.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_dir
   ON documents(dir) WHERE meta_source IS NOT 'native';
 CREATE INDEX IF NOT EXISTS idx_documents_title ON documents(title COLLATE NOCASE);
@@ -119,12 +119,19 @@ const NATIVE_COLUMNS = [
   ['cover_mime', 'TEXT'],
 ];
 
+// Marqueur « éditée à la main », distinct de l'origine (`meta_source` :
+// `calibre` ou `native`), qui ne change jamais.
+const EDIT_COLUMNS = [
+  ['edited', 'INTEGER NOT NULL DEFAULT 0'],
+];
+
 function ensureDocumentsSchema(db) {
   db.exec(DOCUMENTS_SCHEMA);
   const columns = db.prepare('PRAGMA table_info(documents)').all().map((c) => c.name);
-  for (const [name, decl] of [...TEXT_COLUMNS, ...NATIVE_COLUMNS]) {
+  for (const [name, decl] of [...TEXT_COLUMNS, ...NATIVE_COLUMNS, ...EDIT_COLUMNS]) {
     if (!columns.includes(name)) db.exec(`ALTER TABLE documents ADD COLUMN ${name} ${decl}`);
   }
+  repairOrigins(db);
   // Sur une base créée avant le scan natif, `idx_documents_dir` existe déjà
   // sans son filtre `WHERE` : `CREATE ... IF NOT EXISTS` ne le remplacerait
   // pas, donc on le recrée explicitement quand l'ancienne définition traîne.
@@ -147,6 +154,18 @@ function ensureDocumentsSchema(db) {
       ON documents(content_hash) WHERE content_hash IS NOT NULL
   `);
   normalizeLanguages(db);
+}
+
+// Des bases portent encore l'origine `manual`, qu'une édition écrivait à la place
+// de la vraie. L'identifiant Calibre suffit à la retrouver. Sans effet sur une
+// base déjà réparée : plus rien n'écrit `manual`.
+function repairOrigins(db) {
+  db.exec(`
+    UPDATE documents
+       SET meta_source = CASE WHEN calibre_id IS NOT NULL THEN 'calibre' ELSE 'native' END,
+           edited = 1
+     WHERE meta_source = 'manual'
+  `);
 }
 
 // L'import Calibre a écrit les codes de langue à trois lettres de sa propre base
