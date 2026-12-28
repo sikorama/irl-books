@@ -29,6 +29,8 @@
   const depositBar = document.getElementById('deposit-bar');
   const depositSummary = document.getElementById('deposit-summary');
   const depositProgress = document.getElementById('deposit-progress');
+  const depositList = document.getElementById('deposit-list');
+  const dropZone = document.getElementById('drop-zone');
 
   const detailOverlay = document.getElementById('detail-overlay');
   const detailContent = document.getElementById('detail-content');
@@ -364,7 +366,7 @@
     document.querySelectorAll('.overlay:not(.hidden)').forEach((o) => o.classList.add('hidden'));
   });
 
-  // --- Dépôt d'un PDF --------------------------------------------------------
+  // --- Dépôt de PDF -----------------------------------------------------------
 
   const DEPOSIT_RESULTS = {
     added: 'added',
@@ -382,6 +384,12 @@
     }
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
+      // Quitter la page couperait l'envoi : le navigateur demande confirmation.
+      // Une fonction par envoi : dans un lot, le suivant pose la sienne avant que
+      // celui-ci ne retire la sienne.
+      const confirmLeave = (e) => { e.preventDefault(); e.returnValue = ''; };
+      window.addEventListener('beforeunload', confirmLeave);
+      xhr.addEventListener('loadend', () => window.removeEventListener('beforeunload', confirmLeave));
       xhr.open('POST', `/api/documents/deposit?name=${encodeURIComponent(file.name)}`);
       // Fixé ici : certains systèmes ne donnent aucun type au fichier choisi, et
       // c'est le serveur qui juge du contenu.
@@ -427,13 +435,133 @@
     }
   }
 
+  // Ligne d'un fichier dans le bilan d'un lot. Les noms de fichiers ne passent
+  // que par `textContent` : ils peuvent contenir du HTML.
+  function addDepositRow(file) {
+    const row = document.createElement('li');
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = file.name;
+    name.title = file.name;
+    const progress = document.createElement('progress');
+    progress.max = 100;
+    progress.value = 0;
+    const result = document.createElement('span');
+    result.className = 'result';
+    result.textContent = 'waiting';
+    row.append(name, progress, result);
+    depositList.append(row);
+
+    const finish = (text) => {
+      progress.remove();
+      result.textContent = text;
+    };
+    return {
+      start() {
+        result.textContent = 'uploading…';
+        // La liste défile : le fichier en cours doit rester visible.
+        depositList.scrollTop = row.offsetTop - depositList.offsetTop;
+      },
+      progress(part) {
+        progress.value = Math.round(part * 100);
+        if (part === 1) result.textContent = 'processing…';
+      },
+      done(label, doc) {
+        finish(label);
+        const open = document.createElement('button');
+        open.className = 'secondary';
+        open.textContent = 'Open record';
+        open.addEventListener('click', () => openDetail(doc.id));
+        row.append(open);
+      },
+      fail(message) {
+        finish(message);
+        result.classList.add('error');
+      },
+    };
+  }
+
+  // Un lot n'ouvre aucune fiche : le bilan donne accès à chacune.
+  async function depositMany(files) {
+    depositBtn.disabled = true;
+    depositBar.classList.remove('hidden');
+    depositList.classList.remove('hidden');
+    const rows = files.map(addDepositRow);
+    const counts = new Map();
+    const count = (label) => counts.set(label, (counts.get(label) || 0) + 1);
+    try {
+      for (const [i, file] of files.entries()) {
+        depositSummary.textContent = `Adding file ${i + 1} of ${files.length}…`;
+        rows[i].start();
+        try {
+          const { status: result, document: doc } = await sendPdf(file, rows[i].progress);
+          const label = DEPOSIT_RESULTS[result] || result;
+          rows[i].done(label, doc);
+          count(label);
+        } catch (e) {
+          rows[i].fail(e.message);
+          count('failed');
+        }
+      }
+      depositSummary.textContent = [`${files.length} files`,
+        ...[...counts].map(([label, n]) => `${n} ${label}`)].join(' · ');
+      await loadFacets();
+      await loadDocuments();
+    } catch (e) {
+      // Le bilan reste juste : seule la grille n'a pas pu être rechargée.
+      status.textContent = e.message;
+    } finally {
+      depositBtn.disabled = false;
+    }
+  }
+
+  // Le bouton désactivé signale un dépôt en cours : un seul à la fois.
+  function depositFiles(files) {
+    if (!files.length || depositBtn.disabled) return;
+    depositList.replaceChildren();
+    depositList.classList.add('hidden');
+    if (files.length === 1) depositOne(files[0]);
+    else depositMany(files);
+  }
+
   depositBtn.addEventListener('click', () => depositInput.click());
   depositInput.addEventListener('change', () => {
-    const [file] = depositInput.files;
-    if (file) depositOne(file);
-    // Vidé pour que choisir de nouveau le même fichier déclenche `change`. Le
-    // fichier déjà pris reste lisible.
+    depositFiles([...depositInput.files]);
+    // Vidé pour que choisir de nouveau les mêmes fichiers déclenche `change`. Les
+    // fichiers déjà pris restent lisibles.
     depositInput.value = '';
+  });
+
+  // Glisser-déposer. Écouté sur toute la page, car le navigateur ouvrirait à la
+  // place du site un fichier lâché hors de la zone.
+  let internalDrag = false; // une couverture glissée s'annonce aussi comme un fichier
+  document.addEventListener('dragstart', () => { internalDrag = true; });
+  document.addEventListener('dragend', () => { internalDrag = false; });
+
+  const carriesFiles = (e) => !internalDrag && !!e.dataTransfer && e.dataTransfer.types.includes('Files');
+
+  // `dragover` se répète tant que le fichier est au-dessus de la page, même
+  // immobile : son silence dit que le glisser est sorti ou abandonné.
+  let dragTimer = null;
+  function showDrag(dragging, overZone) {
+    clearTimeout(dragTimer);
+    if (dragging) dragTimer = setTimeout(() => showDrag(false, false), 600);
+    document.body.classList.toggle('dragging-files', dragging);
+    dropZone.classList.toggle('drop-target', overZone);
+  }
+
+  document.addEventListener('dragover', (e) => {
+    if (!carriesFiles(e)) return;
+    e.preventDefault();
+    const accepted = !depositBtn.disabled && dropZone.contains(e.target);
+    e.dataTransfer.dropEffect = accepted ? 'copy' : 'none';
+    showDrag(!depositBtn.disabled, accepted);
+  });
+  document.addEventListener('drop', (e) => {
+    if (!carriesFiles(e)) return;
+    e.preventDefault();
+    showDrag(false, false);
+    if (dropZone.contains(e.target)) depositFiles([...e.dataTransfer.files]);
   });
 
   // --- Indexation du texte -------------------------------------------------

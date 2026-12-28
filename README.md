@@ -138,7 +138,9 @@ There are two ways to add one:
   stored under its own name in `Uploads/`, inside the library folder, and its
   record opens right away, pre-filled from the PDF's own metadata. If a PDF with
   the same content is already catalogued by an upload or a scan, its record opens
-  instead and nothing is added.
+  instead and nothing is added. Several files can be picked at once, or dropped
+  on the grid: they are sent one after the other, and a summary gives the result
+  of each with a button to open its record.
 - **Scan library** catalogues the PDFs already on the server's disk, wherever
   they are under the library folder. It also follows files that were renamed or
   moved, including uploaded ones, and flags those that disappeared.
