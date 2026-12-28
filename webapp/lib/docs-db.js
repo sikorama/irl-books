@@ -110,7 +110,7 @@ const TEXT_COLUMNS = [
 // Colonnes des documents natifs (scan et dépôt). `content_hash` est l'identité
 // d'un document natif — indépendante de son chemin, elle survit à
 // un renommage ou déplacement du fichier. `cover_blob`/`cover_mime` portent
-// une couverture générée (placeholder) : contrairement aux documents Calibre,
+// sa couverture (page 1, ou image générée) : contrairement aux documents Calibre,
 // dont la couverture est un fichier `cover.jpg` à côté du PDF, celle d'un
 // document natif vit en base : aucune donnée dérivée n'est mêlée aux PDF de
 // l'utilisateur, y compris dans le dossier de dépôt.

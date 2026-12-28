@@ -157,9 +157,11 @@ Uploading fails with an explicit message if the folder is mounted read-only, not
 writable by the server's user, or full. A file can be up to 1 GB; set
 `DEPOSIT_MAX_BYTES` (in bytes) to change this limit.
 
-Titles, authors and page counts are read with `poppler-utils` (included in the
-Docker image). Without it, uploads and scans still work, with the file name as
-title.
+Titles, authors, page counts and covers (the first page) are read with
+`poppler-utils` (included in the Docker image). Without it, uploads and scans
+still work, with the file name as title and a generated cover. The generated
+cover also replaces a first page that takes more than 30 seconds to render; set
+`COVER_TIMEOUT_MS` to change this limit.
 
 **Local network only.** The site has no authentication: anyone who can reach it
 can add and edit documents. Do not expose it to the Internet.
@@ -246,7 +248,7 @@ cd webapp && node --test
 
 No dependency to install and no network access. Each test starts the real server
 in its own process, on a free port, with a temporary database, index and library.
-`poppler-utils` must be installed (`pdfinfo`, `pdftotext`).
+`poppler-utils` must be installed (`pdfinfo`, `pdftotext`, `pdftoppm`).
 
 ## Project structure
 

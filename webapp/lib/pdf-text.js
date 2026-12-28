@@ -1,6 +1,7 @@
 'use strict';
 
-// Extraction du texte et des propriétés d'un PDF, via poppler-utils.
+// Extraction du texte et des propriétés d'un PDF, et rendu de sa page 1, via
+// poppler-utils.
 //
 // C'est la seule dépendance externe du projet, et elle est assumée : deviner un
 // titre depuis la page 1 en JavaScript pur demanderait un décodeur FlateDecode,
@@ -12,6 +13,7 @@
 // une exception qui arrêterait l'indexation de toute la bibliothèque.
 
 const { spawn, spawnSync } = require('child_process');
+const { sniffImageMime, imageSize } = require('./image.js');
 
 // Un PDF corrompu peut faire tourner pdftotext indéfiniment. Le tuer au bout
 // d'un délai est ce qui permet de lancer les 1501 fichiers sans surveillance.
@@ -27,13 +29,28 @@ const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 // à la recherche.
 const MAX_FIRST_PAGE_BYTES = 16 * 1024;
 
+// Plus grand côté de la couverture, en pixels. Net sur un écran à haute densité
+// dans la grille comme dans le panneau détail, pour quelques dizaines de Ko.
+const COVER_MAX_SIDE = 800;
+
+// En dessous, la page est si allongée que l'image n'est plus qu'un trait.
+const COVER_MIN_SIDE = 20;
+
+const MAX_COVER_BYTES = 4 * 1024 * 1024;
+
+// Plus court que TIMEOUT_MS : la réponse à un dépôt attend ce rendu, et une
+// couverture générée le remplace sans dommage.
+const COVER_TIMEOUT_MS = Number(process.env.COVER_TIMEOUT_MS) > 0
+  ? Number(process.env.COVER_TIMEOUT_MS)
+  : 30_000;
+
 // Asynchrone, et non `spawnSync`, pour une raison qui n'est pas cosmétique :
 // l'indexation des 1501 PDF peut être lancée depuis l'interface, et une boucle
 // synchrone bloquerait entièrement le serveur — pas quelques millisecondes par
 // document, mais les quarante minutes du travail complet. Avec `spawn`, poppler
 // tourne dans un autre processus et la boucle d'évènements reste libre de servir
 // les pages pendant ce temps.
-function runPoppler(bin, args, maxBytes) {
+function runPoppler(bin, args, maxBytes, timeoutMs = TIMEOUT_MS) {
   return new Promise((resolve) => {
     let child;
     try {
@@ -60,8 +77,8 @@ function runPoppler(bin, args, maxBytes) {
     // délai est ce qui permet de lancer les 1501 fichiers sans surveillance.
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
-      finish({ ok: false, error: `${bin} interrompu après ${TIMEOUT_MS / 1000}s` });
-    }, TIMEOUT_MS);
+      finish({ ok: false, error: `${bin} interrompu après ${timeoutMs / 1000}s` });
+    }, timeoutMs);
 
     child.stdout.on('data', (chunk) => {
       if (truncated) return;
@@ -165,12 +182,34 @@ async function extractInfo(absPath) {
   };
 }
 
+// Page 1 en JPEG : `{ ok: true, blob, mime }`. `-scale-to` borne le plus grand
+// côté quel que soit le format de la page ; `-cropbox` rend ce qu'affiche un
+// lecteur de PDF, sans les marges de coupe des fichiers d'imprimeur.
+async function renderFirstPage(absPath) {
+  const res = await runPoppler('pdftoppm', [
+    '-q', '-f', '1', '-l', '1', '-singlefile', '-cropbox',
+    '-scale-to', String(COVER_MAX_SIDE), '-jpeg', absPath,
+  ], MAX_COVER_BYTES, COVER_TIMEOUT_MS);
+  if (!res.ok) return res;
+
+  // `runPoppler` accepte une sortie partielle, utile pour du texte mais pas pour
+  // une image : la marque de fin du JPEG prouve qu'elle est entière.
+  const blob = res.stdout;
+  const complete = sniffImageMime(blob) === 'image/jpeg' && blob.readUInt16BE(blob.length - 2) === 0xffd9;
+  const size = complete ? imageSize(blob) : null;
+  if (!size) return { ok: false, error: 'pdftoppm n\'a pas produit d\'image complète' };
+  if (Math.min(size.width, size.height) < COVER_MIN_SIDE) {
+    return { ok: false, error: `page trop allongée pour une couverture (${size.width}×${size.height})` };
+  }
+  return { ok: true, blob, mime: 'image/jpeg' };
+}
+
 function popplerAvailable() {
   const res = spawnSync('pdftotext', ['-v'], { timeout: 5000, windowsHide: true });
   return !res.error;
 }
 
 module.exports = {
-  extractFullText, extractFirstPage, extractInfo, popplerAvailable,
+  extractFullText, extractFirstPage, extractInfo, renderFirstPage, popplerAvailable,
   MAX_TEXT_BYTES, MAX_FIRST_PAGE_BYTES,
 };
