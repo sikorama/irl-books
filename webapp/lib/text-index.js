@@ -86,6 +86,12 @@ function indexHealth(db) {
   return health;
 }
 
+// Un document peut être supprimé pendant que poppler lit son fichier, ou entre le
+// relevé des candidats et son tour.
+function isDeleted(db, id) {
+  return !db.prepare('SELECT 1 FROM documents WHERE id = ?').get(id);
+}
+
 async function indexOne(db, root, doc) {
   const abs = path.join(root, doc.dir, doc.file_name);
   const result = { id: doc.id, title: doc.title, status: 'indexed', chars: 0, truncated: false, error: null };
@@ -107,6 +113,9 @@ async function indexOne(db, root, doc) {
   // Les deux passes restantes sont indépendantes : les lancer ensemble économise
   // un aller-retour de processus par document, soit plusieurs minutes sur 1501.
   const [first, info] = await Promise.all([extractFirstPage(abs), extractInfo(abs)]);
+
+  // Vérifié ici, et non plus haut : d'ici à l'écriture, rien ne rend la main.
+  if (isDeleted(db, doc.id)) return { ...result, status: 'deleted' };
 
   const authors = (() => {
     try {
@@ -192,7 +201,12 @@ async function indexDocuments(db, options = {}) {
     } catch (e) {
       event = { id: doc.id, title: doc.title, status: 'failed', error: e.message, chars: 0 };
     }
-    if (event.status === 'failed') {
+    if (event.status === 'failed' && isDeleted(db, doc.id)) {
+      event = { ...event, status: 'deleted', error: null }; // la suppression explique l'échec
+    }
+    if (event.status === 'deleted') {
+      // Ni indexé ni en échec : il n'y a plus rien à en dire.
+    } else if (event.status === 'failed') {
       recordFailure(db, doc, event.error);
       totals.failed++;
       // poppler absent : inutile de tenter les 1500 suivants.

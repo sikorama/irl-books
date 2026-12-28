@@ -5,6 +5,8 @@
 const fs = require('fs');
 const path = require('path');
 const fts = require('./docs-fts.js');
+const { LIBRARY_ROOT } = require('./db.js');
+const { deletableFile } = require('./deletion.js');
 const { normalizeLang } = require('./languages.js');
 
 const DOCUMENT_COLUMNS = `
@@ -255,6 +257,7 @@ function getDocument(db, id) {
     SELECT format, file_name, file_size, file_mtime, missing
       FROM document_files WHERE document_id = ? ORDER BY format
   `).all(id).map((f) => ({ ...f, missing: !!f.missing }));
+  doc.deletable = deletableFile(db, LIBRARY_ROOT, id) !== null;
   return doc;
 }
 

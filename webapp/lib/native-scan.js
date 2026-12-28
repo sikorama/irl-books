@@ -70,6 +70,17 @@ function walk(root, knownCalibreDirs) {
   return { pdfFiles, nonPdf };
 }
 
+// Le fichier est-il encore celui que `walk` a vu ? Sa lecture prend du temps, et
+// une suppression a pu passer entre-temps, voire un dépôt reprenant son nom.
+function isUnchanged(file) {
+  try {
+    const stat = fs.statSync(file.absPath);
+    return stat.size === file.size && formatMtime(stat.mtime) === file.mtime;
+  } catch {
+    return false;
+  }
+}
+
 async function scanNative(db, options = {}) {
   const { root, dryRun = false, onProgress = null, shouldStop = null } = options;
   const rootAbs = path.resolve(root);
@@ -107,6 +118,9 @@ async function scanNative(db, options = {}) {
      WHERE document_id = ? AND format = 'PDF' AND missing = 0
   `);
 
+  // Les fiches relevées au démarrage peuvent être supprimées en cours de scan.
+  const existsStmt = db.prepare('SELECT 1 FROM documents WHERE id = ?');
+
   const seen = new Set();
   const stats = {
     total: pdfFiles.length, processed: 0,
@@ -131,10 +145,17 @@ async function scanNative(db, options = {}) {
       continue;
     }
 
-    const hash = await hashFile(file.absPath);
+    let hash;
+    try {
+      hash = await hashFile(file.absPath);
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+      if (onProgress) onProgress({ status: 'gone', file }, stats);
+      continue;
+    }
     const existing = byHash.get(hash);
 
-    if (existing) {
+    if (existing && existsStmt.get(existing.id)) {
       stats.moved++;
       seen.add(path.join(existing.dir, existing.file_name)); // ancien emplacement : ne pas le marquer manquant
       report.moved.push({ id: existing.id, from: path.join(existing.dir, existing.file_name), to: key });
@@ -150,6 +171,10 @@ async function scanNative(db, options = {}) {
     }
 
     const description = await describePdf(file.absPath, { fileName: file.fileName, vocab });
+    if (!isUnchanged(file)) {
+      if (onProgress) onProgress({ status: 'gone', file }, stats);
+      continue;
+    }
     if (description.extractionError) {
       stats.extractionFailed++;
       report.extractionFailed.push({ file: key, error: description.extractionError });
@@ -170,7 +195,7 @@ async function scanNative(db, options = {}) {
   // loin, pas encore atteint), donc on saute cette étape.
   if (!stopped) {
     for (const [key, row] of knownNative) {
-      if (seen.has(key)) continue;
+      if (seen.has(key) || !existsStmt.get(row.id)) continue;
       stats.missing++;
       if (!dryRun) {
         missingStmt.run(row.id);

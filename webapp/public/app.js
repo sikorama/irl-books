@@ -598,6 +598,11 @@
         await loadGenres();
         await loadBooks();
       },
+      onDeleted: async () => {
+        await loadLibraries();
+        await loadGenres();
+        await loadBooks();
+      },
     });
   }
 
