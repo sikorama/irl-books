@@ -84,6 +84,17 @@ function isOnDisk(db, rootAbs, id, knownCalibreDirs) {
   return true;
 }
 
+// Le fichier est-il encore celui que `walk` a vu ? Sa lecture prend du temps, et
+// une suppression a pu passer entre-temps, voire un dépôt reprenant son nom.
+function isUnchanged(file) {
+  try {
+    const stat = fs.statSync(file.absPath);
+    return stat.size === file.size && formatMtime(stat.mtime) === file.mtime;
+  } catch {
+    return false;
+  }
+}
+
 async function scanNative(db, options = {}) {
   const { root, dryRun = false, onProgress = null, shouldStop = null } = options;
   const rootAbs = path.resolve(root);
@@ -121,6 +132,9 @@ async function scanNative(db, options = {}) {
      WHERE document_id = ? AND format = 'PDF' AND missing = 0
   `);
 
+  // Les fiches relevées au démarrage peuvent être supprimées en cours de scan.
+  const existsStmt = db.prepare('SELECT 1 FROM documents WHERE id = ?');
+
   const seen = new Set();
   const stats = {
     total: pdfFiles.length, processed: 0,
@@ -145,7 +159,14 @@ async function scanNative(db, options = {}) {
       continue;
     }
 
-    const hash = await hashFile(file.absPath);
+    let hash;
+    try {
+      hash = await hashFile(file.absPath);
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+      if (onProgress) onProgress({ status: 'gone', file }, stats);
+      continue;
+    }
     let existing = byHashStmt.get(hash);
     let description = null;
     if (!existing) {
@@ -155,6 +176,12 @@ async function scanNative(db, options = {}) {
       // Dernière attente avant l'écriture : un dépôt a pu cataloguer ce contenu
       // pendant la lecture du PDF.
       existing = byHashStmt.get(hash);
+    }
+    // Vaut aussi pour une fiche connue : la rattacher à un fichier effacé
+    // entre-temps lui ferait perdre son emplacement valable.
+    if (!isUnchanged(file)) {
+      if (onProgress) onProgress({ status: 'gone', file }, stats);
+      continue;
     }
 
     if (existing) {
@@ -185,7 +212,7 @@ async function scanNative(db, options = {}) {
   // loin, pas encore atteint), donc on saute cette étape.
   if (!stopped) {
     for (const [key, row] of knownNative) {
-      if (seen.has(key)) continue;
+      if (seen.has(key) || !existsStmt.get(row.id)) continue;
       // Pas vu ne suffit pas : un dépôt a pu rendre son fichier à la fiche après
       // le parcours de l'arborescence.
       if (isOnDisk(db, rootAbs, row.id, knownCalibreDirs)) continue;

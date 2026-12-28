@@ -56,10 +56,10 @@ window.DocDetail = (() => {
       .join('');
   }
 
-  // `genreOptionsHtml` et `onSaved` sont fournis par la page appelante : chacune
-  // a son propre catalogue de genres déjà chargé et sa propre grille à
-  // rafraîchir après une écriture.
-  async function open({ id, container, overlay, genreOptionsHtml, onSaved }) {
+  // `genreOptionsHtml`, `onSaved` et `onDeleted` sont fournis par la page
+  // appelante : chacune a son propre catalogue de genres déjà chargé et sa propre
+  // grille à rafraîchir après une écriture ou une suppression.
+  async function open({ id, container, overlay, genreOptionsHtml, onSaved, onDeleted }) {
     await loadLanguages(localStorage.getItem('irl-books:lang') || 'fr');
     const res = await fetch(`/api/documents/${id}`);
     if (!res.ok) return;
@@ -99,6 +99,7 @@ window.DocDetail = (() => {
           </div>
           ${doc.comments ? `<div class="field-row full doc-comments">${escapeHtml(doc.comments)}</div>` : ''}
           ${identifierRows ? `<ul class="doc-identifiers">${identifierRows}</ul>` : ''}
+          ${doc.deletable ? '<div class="field-row full doc-actions"><button type="button" class="danger doc-delete">Delete</button></div>' : ''}
           <p class="field-save-status"></p>
         </div>
       </div>
@@ -134,6 +135,29 @@ window.DocDetail = (() => {
         saveField({ [input.dataset.field]: input.type === 'checkbox' ? input.checked : input.value });
       });
     });
+
+    const deleteBtn = container.querySelector('.doc-delete');
+    if (deleteBtn) {
+      deleteBtn.addEventListener('click', async () => {
+        if (!confirm(`Delete "${doc.title}"?\n\nIts file will be permanently erased from the server. This cannot be undone.`)) return;
+        deleteBtn.disabled = true;
+        statusEl.textContent = 'Deleting…';
+        try {
+          const delRes = await fetch(`/api/documents/${doc.id}`, { method: 'DELETE' });
+          // 404 : déjà supprimé depuis un autre onglet, le résultat est le même.
+          if (!delRes.ok && delRes.status !== 404) {
+            const err = await delRes.json().catch(() => ({}));
+            throw new Error(err.error || `Not deleted (HTTP ${delRes.status})`);
+          }
+        } catch (err) {
+          statusEl.textContent = err.message;
+          deleteBtn.disabled = false;
+          return;
+        }
+        overlay.classList.add('hidden');
+        if (onDeleted) await onDeleted();
+      });
+    }
 
     overlay.classList.remove('hidden');
   }

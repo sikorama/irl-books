@@ -350,6 +350,10 @@
         if ('genre' in patch || 'series' in patch) await loadFacets();
         await loadDocuments();
       },
+      onDeleted: async () => {
+        await loadFacets();
+        await loadDocuments();
+      },
     });
   }
 

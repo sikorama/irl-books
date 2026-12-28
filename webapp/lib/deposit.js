@@ -1,19 +1,16 @@
 'use strict';
 
 // Dépôt : un PDF envoyé par le site est rangé dans le dossier de dépôt et sa
-// fiche créée aussitôt. C'est le seul endroit où l'application écrit sous
-// `LIBRARY_ROOT`.
+// fiche créée aussitôt. C'est le seul module qui écrit sous `LIBRARY_ROOT`.
 
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const documents = require('./documents.js');
+const { DEPOSIT_DIR, depositPath } = require('./deposit-dir.js');
 const {
   formatMtime, hashFile, loadTagVocabulary, describePdf, insertNative, relocateNative,
 } = require('./native-catalog.js');
-
-// Relatif à LIBRARY_ROOT, comme `documents.dir`.
-const DEPOSIT_DIR = 'Uploads';
 
 const MAX_BYTES = Number(process.env.DEPOSIT_MAX_BYTES) > 0
   ? Math.trunc(Number(process.env.DEPOSIT_MAX_BYTES))
@@ -43,10 +40,6 @@ class DepositError extends Error {
     super(message);
     this.status = status;
   }
-}
-
-function depositPath(root) {
-  return path.join(path.resolve(root), DEPOSIT_DIR);
 }
 
 // Le nom vient du réseau : il est ramené à un nom de fichier simple, sans

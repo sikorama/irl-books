@@ -146,8 +146,11 @@ There are two ways to add one:
   they are under the library folder. It also follows files that were renamed or
   moved, including uploaded ones, and flags those that disappeared.
 
-`Uploads/` is the only place where the application writes files; everything else
-under the library folder is only ever read.
+The **Delete** button of an uploaded document permanently erases its file and its
+record. It is only offered for files stored in `Uploads/` or its subfolders.
+
+`Uploads/` is the only place where the application writes or erases files;
+everything else under the library folder is only ever read.
 
 ```bash
 LIBRARY_ROOT=/path/to/library node server.js
@@ -168,7 +171,7 @@ The text of an uploaded PDF becomes searchable shortly after the upload. For
 documents found by a scan, run **Index text**.
 
 **Local network only.** The site has no authentication: anyone who can reach it
-can add and edit documents. Do not expose it to the Internet.
+can add, edit and delete documents. Do not expose it to the Internet.
 
 ## Usage
 

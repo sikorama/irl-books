@@ -17,8 +17,9 @@ COPY webapp/ ./irl-books/
 EXPOSE 8321
 
 # Bibliothèque numérique : les PDF de l'utilisateur, montés en lecture-écriture.
-# L'application n'écrit que dans le sous-dossier `Uploads/`, où arrivent les PDF
-# déposés depuis le site ; un montage en lecture seule (`:ro`) empêche le dépôt.
+# L'application n'écrit et n'efface que dans le sous-dossier `Uploads/`, où
+# arrivent les PDF déposés depuis le site ; un montage en lecture seule (`:ro`)
+# empêche le dépôt et la suppression.
 # Les autres fichiers ne sont jamais modifiés ni déplacés — la base ne stocke que
 # des chemins relatifs à cette racine.
 #   docker run -v /chemin/vers/bibliotheque:/library …

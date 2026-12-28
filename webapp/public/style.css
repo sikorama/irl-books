@@ -601,7 +601,8 @@ form .form-grid .cover-col { width: 180px; }
 .dup-entry .dup-title a { color: inherit; text-decoration: none; }
 .dup-entry .dup-title a:hover { text-decoration: underline; }
 .dup-entry .dup-meta { font-size: 0.75rem; color: var(--text-dim); margin: 0; }
-.dup-entry button {
+.dup-entry button,
+button.danger {
   background: none;
   border: 1px solid #c0392b88;
   color: #c0392b;
@@ -611,7 +612,8 @@ form .form-grid .cover-col { width: 180px; }
   cursor: pointer;
   flex-shrink: 0;
 }
-.dup-entry button:hover { background: #c0392b18; }
+.dup-entry button:hover,
+button.danger:hover { background: #c0392b18; }
 .dup-empty { color: var(--text-dim); text-align: center; padding: 1.5rem; }
 
 .settings-main {
@@ -760,6 +762,9 @@ form .form-grid .cover-col { width: 180px; }
   line-height: 1.3;
 }
 
+/* Le bouton ne prend pas toute la largeur : effacer ne doit pas être une cible
+   facile à toucher par mégarde. */
+.doc-actions { align-items: flex-start; }
 .doc-facts {
   display: flex;
   flex-wrap: wrap;

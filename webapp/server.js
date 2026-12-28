@@ -16,6 +16,7 @@ const fts = require('./lib/docs-fts.js');
 const { indexDocuments, findCandidates, indexHealth } = require('./lib/text-index.js');
 const { scanNative } = require('./lib/native-scan.js');
 const deposit = require('./lib/deposit.js');
+const { deleteDocument, DeletionError } = require('./lib/deletion.js');
 
 // Usage: node server.js [--http]
 function parseArgs() {
@@ -966,6 +967,18 @@ async function handleDocumentsApi(req, res, url, parts) {
     if (!result) return sendJson(res, 404, { error: 'not found' });
     if (result.error) return sendJson(res, 400, { error: result.error });
     return sendJson(res, 200, result.document);
+  }
+
+  // DELETE /api/documents/:id  (efface aussi le fichier)
+  if (req.method === 'DELETE' && parts.length === 3) {
+    try {
+      deleteDocument(db, Number(parts[2]), { root: LIBRARY_ROOT, dbPath: DB_PATH });
+    } catch (e) {
+      if (!(e instanceof DeletionError)) throw e;
+      return sendJson(res, e.status, { error: e.message });
+    }
+    res.writeHead(204);
+    return res.end();
   }
 
   return sendJson(res, 404, { error: 'Unknown route' });
