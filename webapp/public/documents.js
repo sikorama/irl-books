@@ -24,6 +24,12 @@
   const scanLogWrap = document.getElementById('scan-log-wrap');
   const scanLog = document.getElementById('scan-log');
 
+  const depositBtn = document.getElementById('deposit-btn');
+  const depositInput = document.getElementById('deposit-input');
+  const depositBar = document.getElementById('deposit-bar');
+  const depositSummary = document.getElementById('deposit-summary');
+  const depositProgress = document.getElementById('deposit-progress');
+
   const detailOverlay = document.getElementById('detail-overlay');
   const detailContent = document.getElementById('detail-content');
   const quickGenreOverlay = document.getElementById('quick-genre-overlay');
@@ -44,6 +50,7 @@
   let quickGenreDocId = null;
   let selectMode = false;
   let debounceTimer = null;
+  let depositMaxBytes = Infinity;
   const selectedIds = new Set();
 
   function escapeHtml(s) {
@@ -138,6 +145,7 @@
       select.value = current;
     };
 
+    depositMaxBytes = data.deposit_max_bytes || Infinity;
     fill(formatSelect, data.formats, 'All formats');
     fill(seriesSelect, data.series, 'All series');
 
@@ -354,6 +362,78 @@
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     document.querySelectorAll('.overlay:not(.hidden)').forEach((o) => o.classList.add('hidden'));
+  });
+
+  // --- Dépôt d'un PDF --------------------------------------------------------
+
+  const DEPOSIT_RESULTS = {
+    added: 'added',
+    duplicate: 'already in the library',
+  };
+
+  // Envoie un fichier et renvoie `{ status, document }`, ou lève une erreur au
+  // message affichable. `onProgress` reçoit la part envoyée, de 0 à 1.
+  // XMLHttpRequest parce que `fetch` ne donne pas la progression d'un envoi.
+  function sendPdf(file, onProgress) {
+    // Le serveur refuserait aussi, mais seulement après la fin de l'envoi vu du
+    // navigateur : autant ne pas envoyer des gigaoctets pour rien.
+    if (file.size > depositMaxBytes) {
+      return Promise.reject(new Error(`File too large (limit: ${formatSize(depositMaxBytes)}).`));
+    }
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `/api/documents/deposit?name=${encodeURIComponent(file.name)}`);
+      // Fixé ici : certains systèmes ne donnent aucun type au fichier choisi, et
+      // c'est le serveur qui juge du contenu.
+      xhr.setRequestHeader('Content-Type', 'application/pdf');
+      xhr.upload.addEventListener('progress', (e) => {
+        if (e.lengthComputable) onProgress(e.loaded / e.total);
+      });
+      xhr.addEventListener('load', () => {
+        let data = {};
+        try { data = JSON.parse(xhr.responseText); } catch { /* réponse non JSON */ }
+        if (xhr.status >= 200 && xhr.status < 300 && data.document) resolve(data);
+        else reject(new Error(data.error || `Upload failed (HTTP ${xhr.status})`));
+      });
+      xhr.addEventListener('error', () => reject(new Error('Upload failed: connection lost.')));
+      xhr.addEventListener('abort', () => reject(new Error('Upload cancelled.')));
+      xhr.send(file);
+    });
+  }
+
+  async function depositOne(file) {
+    depositBtn.disabled = true;
+    depositBar.classList.remove('hidden');
+    depositProgress.classList.remove('hidden');
+    depositProgress.value = 0;
+    depositSummary.textContent = `${file.name} · uploading…`;
+    try {
+      const { status: result, document: doc } = await sendPdf(file, (part) => {
+        depositProgress.value = Math.round(part * 100);
+        // Envoi fini, réponse pas encore là : le serveur lit le PDF.
+        depositSummary.textContent = part < 1
+          ? `${file.name} · uploading ${Math.floor(part * 100)}%`
+          : `${file.name} · processing…`;
+      });
+      depositSummary.textContent = `${file.name} · ${DEPOSIT_RESULTS[result] || result}`;
+      await openDetail(doc.id);
+      await loadFacets();
+      await loadDocuments();
+    } catch (e) {
+      depositSummary.textContent = `${file.name} · ${e.message}`;
+    } finally {
+      depositProgress.classList.add('hidden');
+      depositBtn.disabled = false;
+    }
+  }
+
+  depositBtn.addEventListener('click', () => depositInput.click());
+  depositInput.addEventListener('change', () => {
+    const [file] = depositInput.files;
+    if (file) depositOne(file);
+    // Vidé pour que choisir de nouveau le même fichier déclenche `change`. Le
+    // fichier déjà pris reste lisible.
+    depositInput.value = '';
   });
 
   // --- Indexation du texte -------------------------------------------------

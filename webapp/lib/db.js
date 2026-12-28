@@ -9,8 +9,9 @@ const DB_PATH = process.env.LIBRARY_DB
   ? path.resolve(process.env.LIBRARY_DB)
   : path.join(__dirname, '..', 'library.db');
 
-// Racine de la bibliothèque numérique : l'arborescence Calibre
-// (`<racine>/<Auteur>/<Titre> (<id>)/`) montée en volume. La base ne stocke que
+// Racine de la bibliothèque numérique, montée en volume : les PDF rangés
+// librement par l'utilisateur, le dossier de dépôt (`Uploads/`), et
+// l'arborescence d'une éventuelle bibliothèque Calibre importée. La base ne stocke que
 // des chemins relatifs à cette racine, pour qu'un déplacement du volume ne
 // demande aucune migration.
 const LIBRARY_ROOT = process.env.LIBRARY_ROOT || '/library';

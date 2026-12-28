@@ -3,7 +3,7 @@ FROM node:22-alpine
 WORKDIR /app
 
 # poppler-utils fournit la chaîne d'extraction PDF de la collection numérique :
-#   pdfinfo   métadonnées et nombre de pages
+#   pdfinfo   métadonnées et nombre de pages, au scan et au dépôt
 #   pdftotext texte de la page 1 (devinette du titre) et texte complet (index)
 #   pdftoppm  rendu de couverture pour les documents ajoutés hors Calibre
 # ~30 Mo d'image. L'alternative en JavaScript pur (pdfjs-dist) est lente et ne
@@ -16,10 +16,12 @@ COPY webapp/ ./irl-books/
 
 EXPOSE 8321
 
-# Bibliothèque numérique : l'arborescence Calibre, montée en lecture-écriture
-# (des documents y seront ajoutés). Les fichiers ne sont jamais déplacés ni
-# copiés — la base ne stocke que des chemins relatifs à cette racine.
-#   docker run -v /chemin/vers/CalibreLibrary:/library …
+# Bibliothèque numérique : les PDF de l'utilisateur, montés en lecture-écriture.
+# L'application n'écrit que dans le sous-dossier `Uploads/`, où arrivent les PDF
+# déposés depuis le site ; un montage en lecture seule (`:ro`) empêche le dépôt.
+# Les autres fichiers ne sont jamais modifiés ni déplacés — la base ne stocke que
+# des chemins relatifs à cette racine.
+#   docker run -v /chemin/vers/bibliotheque:/library …
 ENV LIBRARY_ROOT=/library
 VOLUME ["/library"]
 

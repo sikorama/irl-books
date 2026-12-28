@@ -1,9 +1,9 @@
 'use strict';
 
 // Scan natif : catalogue les PDF de `LIBRARY_ROOT` directement, sans passer
-// par Calibre. Lecture seule sur les fichiers de l'utilisateur — jamais de
-// renommage, déplacement ou écriture sur le disque source. Toute donnée
-// dérivée (couverture générée) vit en base.
+// par Calibre. Le scan ne fait que lire : jamais de renommage, déplacement ou
+// écriture de fichier, y compris dans le dossier de dépôt (`deposit.js`). Toute
+// donnée dérivée (couverture générée) vit en base.
 //
 // Identité d'un document natif : le hash sha256 de son contenu, pas son
 // chemin. Un fichier renommé/déplacé garde la même fiche ; un fichier dont le
@@ -11,41 +11,21 @@
 
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const { refreshDerived } = require('./docs-db.js');
-const { extractInfo } = require('./pdf-text.js');
-const { generatePlaceholderCover } = require('./cover-gen.js');
+const {
+  formatMtime, hashFile, loadTagVocabulary, describePdf, insertNative,
+} = require('./native-catalog.js');
 
 // Fichiers de bookkeeping Calibre qu'on peut croiser à la racine (le vrai
 // contenu de ses dossiers de livres est de toute façon sauté en bloc via
 // `knownCalibreDirs`, cf. `scanNative`).
 const IGNORED_NAMES = new Set(['metadata.db', 'metadata_db_prefs_backup.json', 'cover.jpg']);
 
-// Le dictionnaire /Info d'un PDF donne très souvent un titre inexploitable —
-// le nom du logiciel qui l'a produit, pas le titre du document.
-const NOISE_TITLE_RE = /microsoft word|^untitled$|^document\s*\d*$/i;
-
 function isIgnoredFile(name) {
   if (name.startsWith('.')) return true;
   if (IGNORED_NAMES.has(name.toLowerCase())) return true;
   if (name.toLowerCase().endsWith('.opf')) return true;
   return false;
-}
-
-// Même granularité que le reste du projet (`lib/calibre-import.js`) : secondes,
-// sans fuseau, pour rester comparable à `document_files.file_mtime` existant.
-function formatMtime(date) {
-  return date.toISOString().slice(0, 19).replace('T', ' ');
-}
-
-function hashFile(absPath) {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    const stream = fs.createReadStream(absPath);
-    stream.on('error', reject);
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('end', () => resolve(hash.digest('hex')));
-  });
 }
 
 // Marche récursive de `root`. Tout dossier déjà connu comme appartenant à une
@@ -90,55 +70,6 @@ function walk(root, knownCalibreDirs) {
   return { pdfFiles, nonPdf };
 }
 
-// Vocabulaire de tags déjà en usage (Calibre + natif confondus). Un mot-clé
-// PDF n'est jamais créateur de tag — seulement repris s'il matche exactement
-// (insensible à la casse) une valeur déjà présente ailleurs.
-function loadTagVocabulary(db) {
-  const rows = db.prepare('SELECT tags FROM documents WHERE tags IS NOT NULL').all();
-  const vocab = new Map();
-  for (const row of rows) {
-    let list;
-    try {
-      list = JSON.parse(row.tags);
-    } catch {
-      continue;
-    }
-    if (!Array.isArray(list)) continue;
-    for (const tag of list) {
-      const key = String(tag).trim().toLowerCase();
-      if (key && !vocab.has(key)) vocab.set(key, String(tag).trim());
-    }
-  }
-  return vocab;
-}
-
-function reuseKnownTags(keywords, vocab) {
-  if (!keywords) return [];
-  const fragments = String(keywords).split(/[,;]/).map((s) => s.trim()).filter(Boolean);
-  const kept = [];
-  for (const frag of fragments) {
-    const canonical = vocab.get(frag.toLowerCase());
-    if (canonical && !kept.includes(canonical)) kept.push(canonical);
-  }
-  return kept;
-}
-
-function titleFromInfo(info, fileName) {
-  const raw = (info && info.info_title || '').trim();
-  const fallback = path.basename(fileName, path.extname(fileName));
-  if (!raw || NOISE_TITLE_RE.test(raw)) return fallback;
-  return raw;
-}
-
-const INSERT_SQL = `
-  INSERT INTO documents
-    (calibre_id, dir, cover_name, title, authors, tags, pages,
-     content_hash, cover_blob, cover_mime, meta_source)
-  VALUES
-    (NULL, @dir, NULL, @title, @authors, @tags, @pages,
-     @content_hash, @cover_blob, @cover_mime, 'native')
-`;
-
 async function scanNative(db, options = {}) {
   const { root, dryRun = false, onProgress = null, shouldStop = null } = options;
   const rootAbs = path.resolve(root);
@@ -165,11 +96,6 @@ async function scanNative(db, options = {}) {
   const vocab = loadTagVocabulary(db);
   const { pdfFiles, nonPdf } = walk(rootAbs, knownCalibreDirs);
 
-  const insertStmt = db.prepare(INSERT_SQL);
-  const insertFileStmt = db.prepare(`
-    INSERT INTO document_files (document_id, format, file_name, file_size, file_mtime, missing)
-    VALUES (@document_id, 'PDF', @file_name, @file_size, @file_mtime, 0)
-  `);
   const moveDocStmt = db.prepare("UPDATE documents SET dir = @dir, updated_at = datetime('now') WHERE id = @id");
   const moveFileStmt = db.prepare(`
     UPDATE document_files SET file_name = @file_name, file_size = @file_size,
@@ -223,38 +149,18 @@ async function scanNative(db, options = {}) {
       continue;
     }
 
-    const info = await extractInfo(file.absPath);
-    if (!info.ok) {
+    const description = await describePdf(file.absPath, { fileName: file.fileName, vocab });
+    if (description.extractionError) {
       stats.extractionFailed++;
-      report.extractionFailed.push({ file: key, error: info.error });
+      report.extractionFailed.push({ file: key, error: description.extractionError });
     }
 
-    const title = titleFromInfo(info.ok ? info : null, file.fileName);
-    const authors = info.ok && info.info_author ? [info.info_author.trim()] : [];
-    const tags = info.ok ? reuseKnownTags(info.info_keywords, vocab) : [];
-    const pages = info.ok ? info.pages : null;
-    const cover = generatePlaceholderCover(title, authors);
-
     stats.added++;
-    report.added.push({ title, file: key });
+    report.added.push({ title: description.title, file: key });
 
     if (!dryRun) {
-      const inserted = insertStmt.run({
-        dir: file.dir,
-        title,
-        authors: JSON.stringify(authors),
-        tags: JSON.stringify(tags),
-        pages,
-        content_hash: hash,
-        cover_blob: cover,
-        cover_mime: 'image/png',
-      });
-      const documentId = Number(inserted.lastInsertRowid);
-      insertFileStmt.run({
-        document_id: documentId, file_name: file.fileName, file_size: file.size, file_mtime: file.mtime,
-      });
-      refreshDerived(db, documentId);
-      byHash.set(hash, { id: documentId, dir: file.dir, file_name: file.fileName, content_hash: hash });
+      const id = insertNative(db, { file, hash, description });
+      byHash.set(hash, { id, dir: file.dir, file_name: file.fileName, content_hash: hash });
     }
     if (onProgress) onProgress({ status: 'added', file }, stats);
   }

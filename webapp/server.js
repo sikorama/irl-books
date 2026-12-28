@@ -15,6 +15,7 @@ const documents = require('./lib/documents.js');
 const fts = require('./lib/docs-fts.js');
 const { indexDocuments, findCandidates, indexHealth } = require('./lib/text-index.js');
 const { scanNative } = require('./lib/native-scan.js');
+const deposit = require('./lib/deposit.js');
 
 // Usage: node server.js [--http]
 function parseArgs() {
@@ -32,6 +33,7 @@ const CERT_FILE = path.join(__dirname, 'certs', 'cert.pem');
 const KEY_FILE = path.join(__dirname, 'certs', 'key.pem');
 
 const db = openDb();
+deposit.removePartials(LIBRARY_ROOT);
 
 const STATIC_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -819,6 +821,22 @@ async function handleDocumentsApi(req, res, url, parts) {
     }
   }
 
+  // POST /api/documents/deposit?name=<nom>  (corps : le PDF brut)
+  if (req.method === 'POST' && parts.length === 3 && parts[2] === 'deposit') {
+    try {
+      const { status, id } = await deposit.depositPdf(db, req, {
+        root: LIBRARY_ROOT,
+        name: url.searchParams.get('name'),
+      });
+      return sendJson(res, status === 'added' ? 201 : 200, {
+        status, document: documents.getDocument(db, id),
+      });
+    } catch (e) {
+      if (!(e instanceof deposit.DepositError)) throw e;
+      return sendJson(res, e.status, { error: e.message });
+    }
+  }
+
   // GET /api/documents/facets
   if (req.method === 'GET' && parts.length === 3 && parts[2] === 'facets') {
     let index = null;
@@ -828,7 +846,12 @@ async function handleDocumentsApi(req, res, url, parts) {
     } catch {
       index = null;
     }
-    return sendJson(res, 200, { ...documents.getFacets(db), library_root: LIBRARY_ROOT, index });
+    return sendJson(res, 200, {
+      ...documents.getFacets(db),
+      library_root: LIBRARY_ROOT,
+      deposit_max_bytes: deposit.MAX_BYTES,
+      index,
+    });
   }
 
   // POST /api/documents/set-genre
@@ -849,7 +872,7 @@ async function handleDocumentsApi(req, res, url, parts) {
 
   // GET /api/documents/:id/cover
   if (req.method === 'GET' && parts.length === 4 && parts[3] === 'cover') {
-    // Couverture générée (scanner natif) : stockée en base, jamais sur le
+    // Couverture d'un document natif : stockée en base, jamais sur le
     // disque. Elle est statique une fois créée, d'où le cache long.
     const generated = documents.getCoverBlob(db, Number(parts[2]));
     if (generated) {
@@ -1416,6 +1439,10 @@ const protocol = useHttps ? 'https' : 'http';
 const server = useHttps
   ? https.createServer({ cert: fs.readFileSync(CERT_FILE), key: fs.readFileSync(KEY_FILE) }, requestHandler)
   : http.createServer(requestHandler);
+// Node coupe par défaut une requête qui n'est pas entièrement reçue en cinq
+// minutes : trop court pour un dépôt de 1 Go en Wi-Fi. Le dépôt surveille
+// lui-même l'inactivité.
+server.requestTimeout = 0;
 
 function localNetworkAddresses() {
   const addrs = [];

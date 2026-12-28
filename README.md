@@ -12,6 +12,7 @@ for cataloging and browsing a physical book collection.
 - **Bulk actions** — multi-select books to move them between rooms or change their genre in one go.
 - **Automatic genre tagging** — keyword-based categorization across 20 genres, with manual override.
 - **Duplicate & data-quality tools** (Settings page) — detect books sharing an ISBN/import identifier, rename rooms in bulk, re-run auto-categorization, upgrade low-resolution covers in batch with a live progress bar.
+- **Digital collection** — browse, search and read PDFs next to the paper books; add one from the site or scan a folder of them.
 - **Calibre export** — generate one EPUB per book with full metadata (and a generated placeholder cover when none exists), ready to import into Calibre.
 
 ## Deployment
@@ -127,6 +128,40 @@ node import.js /path/to/db-alexandria
 The import is idempotent — rerunning it never duplicates anything, and
 books added later through the web UI are never touched.
 
+## Digital collection
+
+PDFs live under one library folder, set with `LIBRARY_ROOT` (default `/library`,
+the volume declared by the Docker image). They are listed on the ☁️ Cloud page.
+There are two ways to add one:
+
+- **Add PDF** (Cloud page) uploads a file from a computer or a phone. It is
+  stored under its own name in `Uploads/`, inside the library folder, and its
+  record opens right away, pre-filled from the PDF's own metadata. If a PDF with
+  the same content is already catalogued by an upload or a scan, its record opens
+  instead and nothing is added.
+- **Scan library** catalogues the PDFs already on the server's disk, wherever
+  they are under the library folder. It also follows files that were renamed or
+  moved, including uploaded ones, and flags those that disappeared.
+
+`Uploads/` is the only place where the application writes files; everything else
+under the library folder is only ever read.
+
+```bash
+LIBRARY_ROOT=/path/to/library node server.js
+docker run -v /path/to/library:/library ...    # must be writable: no `:ro`
+```
+
+Uploading fails with an explicit message if the folder is mounted read-only, not
+writable by the server's user, or full. A file can be up to 1 GB; set
+`DEPOSIT_MAX_BYTES` (in bytes) to change this limit.
+
+Titles, authors and page counts are read with `poppler-utils` (included in the
+Docker image). Without it, uploads and scans still work, with the file name as
+title.
+
+**Local network only.** The site has no authentication: anyone who can reach it
+can add and edit documents. Do not expose it to the Internet.
+
 ## Usage
 
 1. Start the server (see Deployment) and open the printed URL in a browser.
@@ -220,6 +255,8 @@ in its own process, on a free port, with a temporary database, index and library
 - `lib/image.js` — image format/dimension sniffing from raw bytes (no dependency)
 - `lib/covers.js` — batch upgrade of low-resolution covers
 - `lib/epub.js`, `lib/cover-gen.js`, `lib/zip.js`, `lib/png.js` — EPUB export (Calibre)
+- `lib/native-catalog.js` — turns a PDF into a record (metadata, tags, cover); shared by scan and upload
+- `lib/native-scan.js`, `lib/deposit.js` — library scan, PDF upload
 - `import.js` — one-time yaml+cover → SQLite import from a legacy Alexandria library
 - `server.js` — REST API + static files (HTTP, or HTTPS if `certs/` exists)
 - `gen-cert.js` — generates a local self-signed certificate (`certs/`) to enable HTTPS

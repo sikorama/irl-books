@@ -9,9 +9,10 @@
 // prêt, own/want) sur 1619 lignes, et six colonnes de fichier mortes sur les
 // fiches papier.
 //
-// Différence de stockage importante : les couvertures des documents restent sur
-// le disque, à côté des fichiers (Calibre écrit un `cover.jpg` par dossier, 172
-// Ko en moyenne, ~250 Mo pour 1502 documents). Seul leur nom est en base.
+// Différence de stockage importante : les couvertures des documents Calibre
+// restent sur le disque, à côté des fichiers (un `cover.jpg` par dossier, 172
+// Ko en moyenne, ~250 Mo pour 1502 documents). Seul leur nom est en base. Celles
+// des documents natifs sont en base (cf. NATIVE_COLUMNS).
 
 const { normalizeLang } = require('./languages.js');
 
@@ -72,8 +73,8 @@ CREATE TABLE IF NOT EXISTS document_files (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_calibre
   ON documents(calibre_id) WHERE calibre_id IS NOT NULL;
 -- Un dossier = un document, vrai pour la convention Calibre (un livre par
--- dossier) mais pas pour le scan natif : l'utilisateur peut ranger plusieurs
--- PDF dans le même dossier. L'unicité ne s'applique donc qu'aux fiches non
+-- dossier) mais pas pour les fiches natives : plusieurs PDF peuvent partager un
+-- dossier, celui de dépôt en premier. L'unicité ne s'applique donc qu'aux fiches non
 -- natives ; l'identité d'un document natif est son content_hash, pas son
 -- dossier.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_dir
@@ -106,13 +107,13 @@ const TEXT_COLUMNS = [
   ['text_error', 'TEXT'],
 ];
 
-// Colonnes du scanner natif (sans Calibre). `content_hash` est l'identité
-// d'un document scanné nativement — indépendante de son chemin, elle survit à
+// Colonnes des documents natifs (scan et dépôt). `content_hash` est l'identité
+// d'un document natif — indépendante de son chemin, elle survit à
 // un renommage ou déplacement du fichier. `cover_blob`/`cover_mime` portent
 // une couverture générée (placeholder) : contrairement aux documents Calibre,
-// dont la couverture est un fichier `cover.jpg` à côté du PDF, le scanner
-// natif ne peut rien écrire sous `LIBRARY_ROOT` (lecture seule sur les
-// fichiers de l'utilisateur), donc la couverture vit en base.
+// dont la couverture est un fichier `cover.jpg` à côté du PDF, celle d'un
+// document natif vit en base : aucune donnée dérivée n'est mêlée aux PDF de
+// l'utilisateur, y compris dans le dossier de dépôt.
 const NATIVE_COLUMNS = [
   ['content_hash', 'TEXT'],
   ['cover_blob', 'BLOB'],

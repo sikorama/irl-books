@@ -6,6 +6,7 @@
 //
 //   const app = await startApp(t, { files: { 'a.pdf': makePdf({ title: 'A' }) } });
 //   await app.scan();
+//   await app.deposit('b.pdf', makePdf({ title: 'B' }));
 //   const { status, body } = await app.api('GET', '/api/documents');
 //
 // Le serveur est arrêté et le dossier temporaire effacé à la fin du test `t`,
@@ -130,6 +131,22 @@ async function startApp(t, { files = {}, seed = null, env = {}, preload = [] } =
       let body = null;
       try { body = JSON.parse(text); } catch { /* réponse non JSON */ }
       return { status: res.status, body };
+    },
+
+    // Dépose un PDF. `body` : Buffer ou flux ; `headers` remplace le type.
+    async deposit(name, body, { headers = { 'Content-Type': 'application/pdf' } } = {}) {
+      const res = await fetch(`${app.url}/api/documents/deposit?name=${encodeURIComponent(name)}`, {
+        method: 'POST', headers, body, duplex: 'half',
+      });
+      return { status: res.status, body: await res.json() };
+    },
+
+    // Chemins relatifs de tous les fichiers de la bibliothèque, cachés compris.
+    libraryFiles() {
+      return fs.readdirSync(library, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => path.relative(library, path.join(entry.parentPath, entry.name)))
+        .sort();
     },
 
     async documents() {

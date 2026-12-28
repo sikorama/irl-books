@@ -384,8 +384,8 @@ function coverPath(db, root, id) {
   return resolveInLibrary(root, row.dir, row.cover_name);
 }
 
-// Couverture générée (scanner natif) : contrairement à `cover.jpg`, elle vit
-// en base — le scanner ne peut rien écrire sous `LIBRARY_ROOT`.
+// Couverture d'un document natif : contrairement à `cover.jpg`, elle vit en
+// base, pour ne rien mêler aux fichiers de l'utilisateur.
 function getCoverBlob(db, id) {
   const row = db.prepare('SELECT cover_blob, cover_mime FROM documents WHERE id = ?').get(id);
   if (!row || !row.cover_blob) return null;

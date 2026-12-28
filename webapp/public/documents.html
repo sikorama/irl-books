@@ -35,6 +35,8 @@
       <label title="Unknown author"><input type="checkbox" data-flag="no_author"> 👤</label>
       <label title="File missing, or no file at all"><input type="checkbox" data-flag="missing"> ⚠️</label>
     </div>
+    <button id="deposit-btn" class="primary" title="Add a PDF to the library">Add PDF</button>
+    <input id="deposit-input" type="file" accept="application/pdf,.pdf" class="hidden">
     <button id="select-toggle-btn" class="secondary icon-btn" title="Select">☑️</button>
     <a href="/index.html" class="secondary icon-btn" title="Whole catalog">📚</a>
     <a href="/stats.html?library=cloud" class="secondary icon-btn" title="Statistics on the cloud">📊</a>
@@ -51,6 +53,11 @@
   </select>
   <button id="genre-btn" class="primary icon-btn" title="Apply genre" disabled>🏷️</button>
   <button id="cancel-select-btn" class="secondary icon-btn" title="Cancel">✕</button>
+</div>
+
+<div id="deposit-bar" class="index-bar hidden" role="status">
+  <span id="deposit-summary"></span>
+  <progress id="deposit-progress" class="hidden" max="100" value="0"></progress>
 </div>
 
 <div id="index-bar" class="index-bar hidden">
