@@ -139,7 +139,9 @@ There are two ways to add one:
   record opens right away, pre-filled from the PDF's own metadata. If a PDF with
   the same content is already in the library, Calibre imports included, its record
   opens instead and nothing is added. If the record of an uploaded or scanned PDF
-  has lost its file, uploading that PDF again reattaches it, edits included.
+  has lost its file, uploading that PDF again reattaches it, edits included. Several
+  files can be picked at once, or dropped on the grid: they are sent one after the
+  other, and a summary gives the result of each with a button to open its record.
 - **Scan library** catalogues the PDFs already on the server's disk, wherever
   they are under the library folder. It also follows files that were renamed or
   moved, including uploaded ones, and flags those that disappeared.
