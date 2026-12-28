@@ -238,8 +238,8 @@ function searchDocumentsText(db, dbPath, query, filters = {}) {
     .filter((doc) => {
       if (filters.format && doc.format !== filters.format) return false;
       if (filters.genre) {
-        if (filters.genre === '(aucun)') return doc.genre !== null;
-        if (doc.genre !== filters.genre) return false;
+        const wanted = filters.genre === '(aucun)' ? null : filters.genre;
+        if (doc.genre !== wanted) return false;
       }
       if (filters.series && doc.series !== filters.series) return false;
       return true;
