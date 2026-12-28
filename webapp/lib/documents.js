@@ -178,7 +178,7 @@ function documentStats(db, query) {
 
   const totals = db.prepare(`
     SELECT COUNT(*) AS total,
-           SUM(cover_name IS NOT NULL) AS with_cover,
+           SUM(cover_name IS NOT NULL OR cover_blob IS NOT NULL) AS with_cover,
            SUM(isbn IS NOT NULL AND isbn != '') AS with_isbn,
            SUM(pub_year IS NOT NULL) AS with_year,
            SUM(genre IS NOT NULL) AS with_genre,
