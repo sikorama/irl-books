@@ -84,6 +84,7 @@ for (const marked of [false, true]) {
     assert.deepEqual(app.libraryFiles(), ['Uploads/retrouvé.pdf']);
     const file = await fetch(`${app.url}/api/documents/${id}/file`);
     assert.deepEqual(Buffer.from(await file.arrayBuffer()), pdf);
+    assert.equal((await app.waitForIndexing(id)).indexed, true);
     // Le scan suivant est d'accord : rien à refaire, une seule fiche.
     const job = await app.scan();
     assert.deepEqual([job.error, job.added, job.moved, job.upToDate], [null, 0, 0, 1]);
@@ -96,7 +97,7 @@ test('si la fiche ne peut pas être rattachée, le fichier est retiré', async (
   const app = await startApp(t, {
     preload: [path.join(__dirname, 'faults.js')], env: { FAULT: 'move' },
   });
-  const { document: doc } = (await app.deposit('a.pdf', pdf)).body;
+  const doc = await app.waitForIndexing((await app.deposit('a.pdf', pdf)).body.document.id);
   fs.unlinkSync(path.join(app.library, 'Uploads/a.pdf'));
 
   assert.equal((await app.deposit('b.pdf', pdf)).status, 500);

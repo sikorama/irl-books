@@ -85,12 +85,13 @@ test('sans poppler, le dépôt réussit avec le nom du fichier pour titre', asyn
 test('un scan lancé après un dépôt ne change rien', async (t) => {
   const app = await startApp(t);
   const { body } = await app.deposit('a.pdf', makePdf({ title: 'A', text: 'a' }));
+  const before = await app.waitForIndexing(body.document.id);
 
   const job = await app.scan();
 
   assert.equal(job.error, null);
   assert.deepEqual([job.added, job.moved, job.missing, job.upToDate], [0, 0, 0, 1]);
-  assert.deepEqual((await app.api('GET', `/api/documents/${body.document.id}`)).body, body.document);
+  assert.deepEqual((await app.api('GET', `/api/documents/${body.document.id}`)).body, before);
 });
 
 test('un PDF déjà catalogué par dépôt ou par scan n\'est pas ajouté deux fois', async (t) => {

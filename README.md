@@ -164,6 +164,9 @@ still work, with the file name as title and a generated cover. The generated
 cover also replaces a first page that takes more than 30 seconds to render; set
 `COVER_TIMEOUT_MS` to change this limit.
 
+The text of an uploaded PDF becomes searchable shortly after the upload. For
+documents found by a scan, run **Index text**.
+
 **Local network only.** The site has no authentication: anyone who can reach it
 can add and edit documents. Do not expose it to the Internet.
 
