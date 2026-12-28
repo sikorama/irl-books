@@ -35,8 +35,8 @@
       <label title="Unknown author"><input type="checkbox" data-flag="no_author"> 👤</label>
       <label title="File missing, or no file at all"><input type="checkbox" data-flag="missing"> ⚠️</label>
     </div>
-    <button id="deposit-btn" class="primary" title="Add a PDF to the library">Add PDF</button>
-    <input id="deposit-input" type="file" accept="application/pdf,.pdf" class="hidden">
+    <button id="deposit-btn" class="primary" title="Add PDFs to the library, or drop them on the grid">Add PDF</button>
+    <input id="deposit-input" type="file" accept="application/pdf,.pdf" multiple class="hidden">
     <button id="select-toggle-btn" class="secondary icon-btn" title="Select">☑️</button>
     <a href="/index.html" class="secondary icon-btn" title="Whole catalog">📚</a>
     <a href="/stats.html?library=cloud" class="secondary icon-btn" title="Statistics on the cloud">📊</a>
@@ -58,6 +58,7 @@
 <div id="deposit-bar" class="index-bar hidden" role="status">
   <span id="deposit-summary"></span>
   <progress id="deposit-progress" class="hidden" max="100" value="0"></progress>
+  <ul id="deposit-list" class="deposit-list hidden"></ul>
 </div>
 
 <div id="index-bar" class="index-bar hidden">
@@ -82,10 +83,11 @@
   </details>
 </div>
 
-<main>
+<main id="drop-zone">
   <div id="grid" class="grid"></div>
   <p id="empty" class="empty hidden">No document matches these criteria.</p>
 </main>
+<p class="drop-hint">Drop PDFs on the grid to add them</p>
 
 <div id="detail-overlay" class="overlay hidden">
   <div class="modal detail-modal">

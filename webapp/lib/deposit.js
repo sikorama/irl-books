@@ -9,7 +9,7 @@ const path = require('path');
 const crypto = require('crypto');
 const documents = require('./documents.js');
 const {
-  formatMtime, loadTagVocabulary, describePdf, insertNative,
+  formatMtime, hashFile, loadTagVocabulary, describePdf, insertNative, relocateNative,
 } = require('./native-catalog.js');
 
 // Relatif à LIBRARY_ROOT, comme `documents.dir`.
@@ -125,13 +125,32 @@ function checkSignature(head) {
   if (!head.includes(SIGNATURE)) throw new DepositError(400, 'This file is not a PDF.');
 }
 
-// Fiche déjà connue pour ce contenu, ou null. La présence du fichier est lue sur
+// Fiche native déjà connue pour ce contenu, ou null. La présence du fichier est lue sur
 // le disque : le marqueur `missing` de la base date du dernier scan.
 function findKnown(db, root, hash) {
-  const row = db.prepare('SELECT id, title FROM documents WHERE content_hash = ?').get(hash);
+  const row = db.prepare('SELECT id FROM documents WHERE content_hash = ?').get(hash);
   if (!row) return null;
   const file = documents.filePath(db, root, row.id, 'PDF');
-  return { ...row, present: !!file && fs.existsSync(file.abs) };
+  return { id: row.id, present: !!file && fs.existsSync(file.abs) };
+}
+
+// Fiche Calibre dont le PDF, présent sur le disque, a ce contenu, ou null. Ces
+// fiches n'ont pas d'empreinte en base : seuls les PDF de même taille sont lus,
+// ce qui évite de parcourir toute la collection à chaque dépôt.
+async function findCalibre(db, root, { hash, size }) {
+  const rows = db.prepare(`
+    SELECT d.id FROM documents d JOIN document_files f ON f.document_id = d.id
+     WHERE d.meta_source = 'calibre' AND f.format = 'PDF' AND f.file_size = ?
+     ORDER BY d.id
+  `).all(size);
+  for (const { id } of rows) {
+    const file = documents.filePath(db, root, id, 'PDF');
+    // Un fichier absent ou illisible ne prouve pas que le contenu est là : le
+    // dépôt continue.
+    const found = file && await hashFile(file.abs).catch(() => null);
+    if (found === hash) return id;
+  }
+  return null;
 }
 
 // Donne au fichier temporaire son nom définitif, suffixé « (2) », « (3) »… s'il
@@ -159,18 +178,22 @@ function moveIntoPlace(tmpPath, dirAbs, { base, ext }) {
 
 // Doublon, renommage et insertion s'enchaînent sans rendre la main : ni un autre
 // dépôt ni un scan ne peuvent s'intercaler entre la vérification et l'écriture.
-function catalogue(db, { root, tmpPath, name, hash, description }) {
+// `calibreId` vient de `findCalibre`, trop lent pour être appelé ici.
+function catalogue(db, {
+  root, tmpPath, name, hash, calibreId, description,
+}) {
   const known = findKnown(db, root, hash);
   if (known && known.present) return { status: 'duplicate', id: known.id };
-  if (known) {
-    throw new DepositError(409, `This PDF is already catalogued as "${known.title}", but its file is missing from disk.`
-      + ' Put the file back in the library, then run a scan.');
-  }
+  if (!known && calibreId) return { status: 'duplicate', id: calibreId };
 
   const { fileName, dest } = moveIntoPlace(tmpPath, depositPath(root), name);
   try {
     const stat = fs.statSync(dest);
     const file = { dir: DEPOSIT_DIR, fileName, size: stat.size, mtime: formatMtime(stat.mtime) };
+    if (known) {
+      relocateNative(db, known.id, file);
+      return { status: 'restored', id: known.id };
+    }
     return { status: 'added', id: insertNative(db, { file, hash, description }) };
   } catch (e) {
     fs.rmSync(dest, { force: true });
@@ -191,8 +214,9 @@ function explain(e, root) {
 }
 
 // Reçoit le PDF porté par la requête `req` et le catalogue. Renvoie
-// `{ status, id }` : `added`, ou `duplicate` avec la fiche existante. Un refus
-// est une `DepositError` ; dans tous les cas d'échec, rien ne reste sur le disque.
+// `{ status, id }` : `added`, `duplicate` avec la fiche existante, ou `restored`
+// si le fichier manquait à une fiche native et lui a été rattaché. Un refus est
+// une `DepositError` ; dans tous les cas d'échec, rien ne reste sur le disque.
 async function depositPdf(db, req, { root, name }) {
   let tmpPath = null;
   req.on('error', () => {}); // une coupure est vue par `receive` ; après, elle est sans effet
@@ -205,11 +229,16 @@ async function depositPdf(db, req, { root, name }) {
     // Le corps est arrivé : le silence du client est normal pendant la suite.
     req.setTimeout(0);
 
+    const { size } = await fs.promises.stat(tmpPath);
+    const calibreId = await findCalibre(db, root, { hash, size });
+
     const safe = safeName(name);
     const description = await describePdf(tmpPath, {
       fileName: safe.base + safe.ext, vocab: loadTagVocabulary(db),
     });
-    return catalogue(db, { root, tmpPath, name: safe, hash, description });
+    return catalogue(db, {
+      root, tmpPath, name: safe, hash, calibreId, description,
+    });
   } catch (e) {
     if (req.destroyed && !req.complete) throw new DepositError(400, 'Upload interrupted.');
     // Le reste de l'envoi est lu et jeté : fermer la connexion tout de suite

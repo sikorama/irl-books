@@ -85,12 +85,13 @@ test('sans poppler, le dépôt réussit avec le nom du fichier pour titre', asyn
 test('un scan lancé après un dépôt ne change rien', async (t) => {
   const app = await startApp(t);
   const { body } = await app.deposit('a.pdf', makePdf({ title: 'A', text: 'a' }));
+  const before = await app.waitForIndexing(body.document.id);
 
   const job = await app.scan();
 
   assert.equal(job.error, null);
   assert.deepEqual([job.added, job.moved, job.missing, job.upToDate], [0, 0, 0, 1]);
-  assert.deepEqual((await app.api('GET', `/api/documents/${body.document.id}`)).body, body.document);
+  assert.deepEqual((await app.api('GET', `/api/documents/${body.document.id}`)).body, before);
 });
 
 test('un PDF déjà catalogué par dépôt ou par scan n\'est pas ajouté deux fois', async (t) => {
@@ -253,20 +254,4 @@ test('si la fiche ne peut pas être créée, le fichier est retiré', async (t) 
   const app = await startApp(t, withFault('insert'));
   assert.equal((await app.deposit('a.pdf', makePdf({ text: 'a' }))).status, 500);
   await assertNothingKept(app);
-});
-
-// Le rattachement à une fiche dont le fichier a disparu n'existe pas encore : le
-// dépôt est refusé sans rien changer, et le message dit quoi faire.
-test('PDF d\'une fiche dont le fichier a disparu : refus explicite, fiche intacte', async (t) => {
-  const app = await startApp(t);
-  const pdf = makePdf({ title: 'A', text: 'a' });
-  const { document: doc } = (await app.deposit('a.pdf', pdf)).body;
-  fs.unlinkSync(path.join(app.library, 'Uploads/a.pdf'));
-
-  const { status, body } = await app.deposit('a.pdf', pdf);
-
-  assert.equal(status, 409);
-  assert.match(body.error, /missing from disk/i);
-  assert.deepEqual(app.libraryFiles(), []);
-  assert.deepEqual((await app.api('GET', `/api/documents/${doc.id}`)).body, doc);
 });

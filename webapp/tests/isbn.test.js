@@ -154,7 +154,7 @@ test('un livre papier de même ISBN ne remplace pas la notice des catalogues', a
 test('les champs choisis sont enregistrés, les autres restent inchangés', async (t) => {
   const app = await startApp(t);
   const { body } = await app.deposit('a.pdf', makePdf({ title: 'Mon titre', author: 'Moi', text: 'a', pages: 2 }));
-  const before = body.document;
+  const before = await app.waitForIndexing(body.document.id);
 
   const { status } = await app.api('PATCH', `/api/documents/${before.id}`, {
     authors: ['Dupont, Jean', 'Camus'], publisher: 'Gallimard', pub_year: 1972, isbn: '9782070360024',

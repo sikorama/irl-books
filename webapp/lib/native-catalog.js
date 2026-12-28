@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { refreshDerived } = require('./docs-db.js');
-const { extractInfo } = require('./pdf-text.js');
+const { extractInfo, renderFirstPage } = require('./pdf-text.js');
 const { generatePlaceholderCover } = require('./cover-gen.js');
 
 // Le dictionnaire /Info d'un PDF donne très souvent un titre inexploitable —
@@ -75,11 +75,18 @@ function titleFromInfo(info, fileName) {
   return raw;
 }
 
+async function coverFor(absPath, { title, authors }) {
+  const page = await renderFirstPage(absPath);
+  if (page.ok) return { blob: page.blob, mime: page.mime };
+  return { blob: generatePlaceholderCover(title, authors), mime: 'image/png' };
+}
+
 // Métadonnées et couverture d'un PDF. `fileName` est passé à part : pendant un
 // dépôt, le fichier porte encore un nom temporaire. Un PDF illisible ou
 // l'absence de poppler ne sont pas des erreurs : la fiche se contente du nom de
-// fichier, et `extractionError` dit pourquoi.
-async function describePdf(absPath, { fileName, vocab }) {
+// fichier et d'une couverture générée, et `extractionError` dit pourquoi.
+// `withCover: false` évite le rendu quand la fiche ne sera pas insérée.
+async function describePdf(absPath, { fileName, vocab, withCover = true }) {
   const info = await extractInfo(absPath);
   const title = titleFromInfo(info.ok ? info : null, fileName);
   const authors = info.ok && info.info_author ? [info.info_author.trim()] : [];
@@ -88,7 +95,7 @@ async function describePdf(absPath, { fileName, vocab }) {
     authors,
     tags: info.ok ? reuseKnownTags(info.info_keywords, vocab) : [],
     pages: info.ok ? info.pages : null,
-    cover: { blob: generatePlaceholderCover(title, authors), mime: 'image/png' },
+    cover: withCover ? await coverFor(absPath, { title, authors }) : null,
     extractionError: info.ok ? null : info.error,
   };
 }
@@ -134,6 +141,28 @@ function insertNative(db, { file, hash, description }) {
   }
 }
 
+// Rattache une fiche native à un nouvel emplacement de son fichier, qui n'est
+// donc plus manquant. Rien d'autre ne change : les corrections sont conservées.
+// Même `file` et mêmes garanties que `insertNative`.
+function relocateNative(db, id, file) {
+  db.exec('BEGIN');
+  try {
+    db.prepare('UPDATE documents SET dir = @dir WHERE id = @id').run({ id, dir: file.dir });
+    db.prepare(`
+      UPDATE document_files SET file_name = @file_name, file_size = @file_size,
+             file_mtime = @file_mtime, missing = 0
+       WHERE document_id = @id AND format = 'PDF'
+    `).run({
+      id, file_name: file.fileName, file_size: file.size, file_mtime: file.mtime,
+    });
+    refreshDerived(db, id);
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch { /* déjà annulée, cf. insertNative */ }
+    throw e;
+  }
+}
+
 module.exports = {
-  formatMtime, hashFile, loadTagVocabulary, describePdf, insertNative,
+  formatMtime, hashFile, loadTagVocabulary, describePdf, insertNative, relocateNative,
 };

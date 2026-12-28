@@ -5,6 +5,7 @@
 // choisit laquelle :
 //   disk-full  l'écriture d'un fichier déposé échoue après 100 octets, faute de place
 //   insert     l'insertion d'une fiche échoue après l'écriture du fichier
+//   move       le rattachement d'une fiche échoue après l'écriture du fichier
 //   idle       les délais d'inactivité des requêtes sont ramenés à 200 ms
 
 const fs = require('fs');
@@ -28,6 +29,13 @@ const faults = {
     const { prepare } = DatabaseSync.prototype;
     DatabaseSync.prototype.prepare = function patched(sql) {
       if (/INSERT INTO document_files/.test(sql)) throw new Error('insertion impossible');
+      return prepare.call(this, sql);
+    };
+  },
+  move: () => {
+    const { prepare } = DatabaseSync.prototype;
+    DatabaseSync.prototype.prepare = function patched(sql) {
+      if (/UPDATE document_files SET file_name/.test(sql)) throw new Error('rattachement impossible');
       return prepare.call(this, sql);
     };
   },
