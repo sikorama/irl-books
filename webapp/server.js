@@ -578,6 +578,7 @@ function startCoverUpgrade({ minWidth, dryRun }) {
 // que le résultat survive à un rechargement de page.
 const INDEX_JOB_LOG_MAX = 80;
 let indexJob = null;
+let indexRun = null; // promesse de fin de `indexJob`, jamais rejetée
 
 function startTextIndex({ force, limit }) {
   const job = {
@@ -604,7 +605,7 @@ function startTextIndex({ force, limit }) {
   // tourne dans un autre processus et le serveur reste joignable pendant les
   // quarante minutes — c'est ce qui permet de suivre la progression depuis la
   // page pendant que ça travaille.
-  (async () => {
+  indexRun = (async () => {
     try {
       const totals = await indexDocuments(db, {
         root: LIBRARY_ROOT,
@@ -642,6 +643,40 @@ function startTextIndex({ force, limit }) {
   })();
 
   return job;
+}
+
+// Documents déposés en attente d'indexation. La file n'est qu'en mémoire : si le
+// serveur s'arrête, ils n'ont pas de `text_indexed_at` et l'indexation suivante
+// les reprend comme les autres.
+const depositsToIndex = new Set();
+let indexingDeposits = false;
+
+async function indexDeposits() {
+  if (indexingDeposits) return;
+  indexingDeposits = true;
+  try {
+    while (depositsToIndex.size) {
+      if (indexJob && indexJob.running) {
+        await indexRun;
+        continue;
+      }
+      const [id] = depositsToIndex;
+      depositsToIndex.delete(id);
+      try {
+        await indexDocuments(db, { root: LIBRARY_ROOT, dbPath: DB_PATH, id });
+      } catch (e) {
+        console.warn(`[indexation] document ${id} : ${e.message}`);
+      }
+    }
+  } finally {
+    indexingDeposits = false;
+  }
+}
+
+// `setImmediate` : la réponse au dépôt part avant que l'indexation commence.
+function indexAfterDeposit(id) {
+  depositsToIndex.add(id);
+  setImmediate(indexDeposits);
 }
 
 // Même protocole que l'indexation plein texte : un travail en tâche de fond,
@@ -828,6 +863,7 @@ async function handleDocumentsApi(req, res, url, parts) {
         root: LIBRARY_ROOT,
         name: url.searchParams.get('name'),
       });
+      if (status !== 'duplicate') indexAfterDeposit(id);
       return sendJson(res, status === 'added' ? 201 : 200, {
         status, document: documents.getDocument(db, id),
       });

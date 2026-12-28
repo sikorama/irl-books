@@ -159,6 +159,9 @@ Titles, authors and page counts are read with `poppler-utils` (included in the
 Docker image). Without it, uploads and scans still work, with the file name as
 title.
 
+The text of an uploaded PDF becomes searchable shortly after the upload. For
+documents found by a scan, run **Index text**.
+
 **Local network only.** The site has no authentication: anyone who can reach it
 can add and edit documents. Do not expose it to the Internet.
 

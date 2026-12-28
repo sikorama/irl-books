@@ -172,6 +172,18 @@ async function startApp(t, { files = {}, seed = null, env = {}, preload = [] } =
       }
     },
 
+    // Attend la fin de l'indexation automatique d'un document déposé, réussie ou
+    // non, et renvoie sa fiche, qui ne bougera plus d'elle-même.
+    async waitForIndexing(id) {
+      const deadline = Date.now() + JOB_TIMEOUT_MS;
+      for (;;) {
+        const { body } = await app.api('GET', `/api/documents/${id}`);
+        if (body.indexed || body.text_error) return body;
+        if (Date.now() > deadline) throw new Error(`document ${id} toujours pas indexé`);
+        await sleep(20);
+      }
+    },
+
     async stop() {
       if (server) await server.stop();
       server = null;
