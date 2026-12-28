@@ -24,9 +24,26 @@ page 1 — heuristique jamais implémentée, hors périmètre du scanner natif).
 existant et déjà branché dans l'UI (`GET /api/documents?q=`). Hors périmètre
 du chantier « scanner natif » — reste tel quel, sans dépendre de Calibre.
 
+## Dépôt (documents)
+
+**Dépôt**
+Ajout d'un PDF depuis le site : le fichier est envoyé au serveur, rangé dans le
+dossier de dépôt, et sa fiche créée aussitôt. À ne pas confondre avec un
+**import**, réservé à la reprise d'une base externe (Calibre, Alexandria), ni
+avec un **scan**, qui catalogue des fichiers déjà présents sur le disque.
+
+**Dossier de dépôt**
+Sous-dossier réservé de `LIBRARY_ROOT` (`Uploads/`), seul endroit où
+l'application écrit et supprime des fichiers.
+
+**Origine**
+D'où vient la fiche d'un document (Calibre ou natif). Elle ne change jamais ;
+qu'une fiche ait été **éditée à la main** est une information distincte.
+
 ## Décisions actées
 
-- Le scanner natif est en **lecture seule** sur `LIBRARY_ROOT` : jamais de
+- L'application n'écrit de fichiers que dans le **dossier de dépôt**. Partout
+  ailleurs sous `LIBRARY_ROOT`, elle est en **lecture seule** : jamais de
   renommage, déplacement ou écriture de fichier utilisateur. Toute donnée
   dérivée (couverture générée, cache) vit dans `library.db` ou un dossier de
   travail séparé, jamais mêlée aux PDF de l'utilisateur.
@@ -48,8 +65,23 @@ du chantier « scanner natif » — reste tel quel, sans dépendre de Calibre.
   référencé par une fiche `meta_source='calibre'` (pas de déduplication
   cross-identité, pas de bascule automatique de l'historique — un chantier à
   part si un jour souhaité).
-- **Couverture** : placeholder généré (`lib/cover-gen.js`, déjà existant) ;
-  pas de miniature de la page 1 en v1.
+- **Dépôt** : PDF uniquement (contrôlé sur le contenu), 1 Go au plus par
+  fichier, fiche créée dès la fin de l'envoi puis corrigée à la main. Un PDF au
+  contenu déjà catalogué, natif ou Calibre, n'est pas gardé : la fiche
+  existante s'ouvre. Si cette fiche est native et **manquante**, le fichier est
+  gardé et lui est rattaché.
+- **Rangement des dépôts** : dossier plat, nom d'origine conservé, suffixe
+  « (2) » en cas de collision. Corriger un titre ne renomme pas le fichier.
+- **Suppression** : définitive (fiche et fichier), et seulement si le fichier
+  est dans le dossier de dépôt. Ailleurs, l'application n'efface rien.
+- **Métadonnées par ISBN** : proposées à côté des valeurs actuelles, jamais
+  appliquées sans choix de l'utilisateur.
+- **Index plein texte des dépôts** : automatique, en arrière-plan.
+- Le site n'a **pas d'authentification** : il n'est joignable que depuis le
+  réseau local. L'exposer sur Internet demande de revoir ce choix.
+- **Couverture** : page 1 du PDF pour tout nouveau document natif (dépôt ou
+  scan), placeholder généré (`lib/cover-gen.js`) si le rendu échoue. Les fiches
+  existantes gardent la leur.
 - **Tags** : jamais créés depuis `/Keywords` du PDF. Seule exception : un
   fragment de `/Keywords` (découpé sur `,`/`;`) qui matche **exactement**
   (insensible à la casse) un tag déjà présent ailleurs dans `documents.tags`
