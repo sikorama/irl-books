@@ -340,9 +340,10 @@
     }
   });
 
-  async function openDetail(id) {
+  async function openDetail(id, { autoLookup = false } = {}) {
     await window.DocDetail.open({
       id,
+      autoLookup,
       container: detailContent,
       overlay: detailOverlay,
       genreOptionsHtml,
@@ -429,7 +430,7 @@
           : `${file.name} · processing…`;
       });
       depositSummary.textContent = `${file.name} · ${DEPOSIT_RESULTS[result] || result}`;
-      await openDetail(doc.id);
+      await openDetail(doc.id, { autoLookup: result === 'added' });
       await loadFacets();
       await loadDocuments();
     } catch (e) {

@@ -59,7 +59,11 @@ window.DocDetail = (() => {
   // `genreOptionsHtml`, `onSaved` et `onDeleted` sont fournis par la page
   // appelante : chacune a son propre catalogue de genres déjà chargé et sa propre
   // grille à rafraîchir après une écriture ou une suppression.
-  async function open({ id, container, overlay, genreOptionsHtml, onSaved, onDeleted }) {
+  // `autoLookup` lance la recherche par ISBN sans attendre de clic, en silence si
+  // elle ne trouve rien.
+  async function open({
+    id, container, overlay, genreOptionsHtml, onSaved, onDeleted, autoLookup = false,
+  }) {
     await loadLanguages(localStorage.getItem('irl-books:lang') || 'fr');
     const res = await fetch(`/api/documents/${id}`);
     if (!res.ok) return;
@@ -86,6 +90,7 @@ window.DocDetail = (() => {
           ${fieldRow('No. in series', `<input type="number" step="any" class="field-input" data-field="series_index" value="${escapeHtml(doc.series_index ?? '')}">`)}
           ${fieldRow('DOI', `<input type="text" class="field-input" data-field="doi" value="${escapeHtml(doc.doi || '')}">`)}
           ${fieldRow('ISBN', `<input type="text" class="field-input" data-field="isbn" value="${escapeHtml(doc.isbn || '')}">`)}
+          <div class="field-row full isbn-metadata"></div>
           ${fieldRow('Tags, comma-separated', `<input type="text" class="field-input" data-field="tags" value="${escapeHtml(doc.tags.join(', '))}">`, { full: true })}
           ${fieldRow('Notes', `<textarea class="field-input" data-field="notes" rows="3">${escapeHtml(doc.notes || '')}</textarea>`, { full: true })}
           <div class="field-row full doc-facts">
@@ -107,7 +112,9 @@ window.DocDetail = (() => {
 
     const statusEl = container.querySelector('.field-save-status');
 
+    // Renvoie vrai si la fiche est enregistrée.
     async function saveField(patch) {
+      let saved = false;
       statusEl.textContent = 'Saving…';
       try {
         const saveRes = await fetch(`/api/documents/${doc.id}`, {
@@ -120,6 +127,7 @@ window.DocDetail = (() => {
           throw new Error(err.error || `Not saved (HTTP ${saveRes.status})`);
         }
         Object.assign(doc, await saveRes.json());
+        saved = true;
         // Le panneau n'est pas redessiné après une écriture : la première
         // édition doit faire apparaître le marqueur tout de suite.
         container.querySelector('.doc-edited').classList.toggle('hidden', !doc.edited);
@@ -128,6 +136,7 @@ window.DocDetail = (() => {
       } catch (err) {
         statusEl.textContent = err.message;
       }
+      return saved;
     }
 
     container.querySelectorAll('.field-input').forEach((input) => {
@@ -159,7 +168,28 @@ window.DocDetail = (() => {
       });
     }
 
+    // Retenus maintenant : le conteneur peut afficher une autre fiche avant la fin
+    // d'une recherche ou d'un enregistrement.
+    const inputs = new Map([...container.querySelectorAll('.field-input')].map((el) => [el.dataset.field, el]));
+    const fieldInput = (field) => inputs.get(field);
+    const isbnMetadata = window.IsbnMetadata.attach({
+      root: container.querySelector('.isbn-metadata'),
+      docId: doc.id,
+      fieldInput,
+      async save(patch) {
+        const saved = await saveField(patch);
+        if (saved) {
+          for (const field of Object.keys(patch)) {
+            fieldInput(field).value = Array.isArray(doc[field]) ? doc[field].join(', ') : doc[field] ?? '';
+          }
+        }
+        return saved;
+      },
+    });
+
     overlay.classList.remove('hidden');
+    // Pas d'attente : les catalogues peuvent mettre plusieurs secondes.
+    if (autoLookup) isbnMetadata.search({ silent: true });
   }
 
   return { open, formatSize };

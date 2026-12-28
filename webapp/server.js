@@ -17,6 +17,8 @@ const { indexDocuments, findCandidates, indexHealth } = require('./lib/text-inde
 const { scanNative } = require('./lib/native-scan.js');
 const deposit = require('./lib/deposit.js');
 const { deleteDocument, DeletionError } = require('./lib/deletion.js');
+const { extractFirstPages } = require('./lib/pdf-text.js');
+const { findIsbns } = require('./lib/isbn-detect.js');
 
 // Usage: node server.js [--http]
 function parseArgs() {
@@ -770,6 +772,10 @@ function serveStatic(req, res, urlPath) {
 // papier, colonnes différentes, filtres différents. Seul le socle (grille,
 // recherche, genres) est commun.
 
+// Un livre porte son ISBN sur ses premières pages ; plus loin, ce serait celui
+// d'un ouvrage cité.
+const ISBN_PAGES = 10;
+
 async function handleDocumentsApi(req, res, url, parts) {
   // GET /api/documents  (in_text=1 pour chercher dans le contenu)
   if (req.method === 'GET' && parts.length === 2) {
@@ -946,6 +952,20 @@ async function handleDocumentsApi(req, res, url, parts) {
       filename: file.name,
       download: url.searchParams.get('download') === '1',
     });
+  }
+
+  // GET /api/documents/:id/isbn-candidates
+  if (req.method === 'GET' && parts.length === 4 && parts[3] === 'isbn-candidates') {
+    const file = documents.filePath(db, LIBRARY_ROOT, Number(parts[2]), 'PDF');
+    if (!file || !fs.existsSync(file.abs)) {
+      return sendJson(res, 404, { error: 'No PDF file to search for an ISBN. Enter it in the ISBN field.' });
+    }
+    const extracted = await extractFirstPages(file.abs, ISBN_PAGES);
+    if (extracted.missingTool) {
+      return sendJson(res, 503, { error: 'Cannot read the PDF: poppler-utils is not installed on the server.' });
+    }
+    // Un PDF illisible n'a pas d'ISBN à proposer, comme un PDF sans texte.
+    return sendJson(res, 200, { isbns: extracted.ok ? findIsbns(extracted.text) : [] });
   }
 
   // GET /api/documents/:id
@@ -1163,14 +1183,17 @@ async function handleApi(req, res, url) {
 
   if (req.method === 'GET' && parts.length === 3 && parts[1] === 'isbn-lookup') {
     try {
+      // Compléter un document ne demande que la notice : ni l'exemplaire papier
+      // de même ISBN, qui signale un doublon lors d'un ajout, ni la couverture.
+      const metadataOnly = url.searchParams.get('metadata_only') === '1';
       const cleanIsbn = String(parts[2]).replace(/[^0-9Xx]/g, '');
-      if (cleanIsbn) {
+      if (cleanIsbn && !metadataOnly) {
         const existingRow = db.prepare(`SELECT ${BOOK_COLUMNS} FROM books WHERE isbn = ?`).get(cleanIsbn);
         if (existingRow) {
           return sendJson(res, 200, { found: true, existing: rowToBook(existingRow) });
         }
       }
-      const result = await lookupIsbn(parts[2]);
+      const result = await lookupIsbn(parts[2], { cover: !metadataOnly });
       return sendJson(res, 200, result);
     } catch (e) {
       return sendJson(res, 502, { found: false, error: `Lookup failed: ${e.message}` });

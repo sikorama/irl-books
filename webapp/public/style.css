@@ -765,6 +765,24 @@ button.danger:hover { background: #c0392b18; }
 /* Le bouton ne prend pas toute la largeur : effacer ne doit pas être une cible
    facile à toucher par mégarde. */
 .doc-actions { align-items: flex-start; }
+
+.isbn-metadata-btn { align-self: flex-start; font-size: 0.8rem; padding: 0.4rem 0.7rem; }
+.isbn-metadata-status { font-size: 0.75rem; color: var(--text-dim); margin: 0; }
+.isbn-metadata-status:empty, .isbn-choices:empty, .isbn-comparison:empty { display: none; }
+.isbn-choices { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.isbn-choices button { font-size: 0.8rem; padding: 0.35rem 0.6rem; }
+.isbn-comparison table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+.isbn-comparison th { text-align: left; font-size: 0.72rem; color: var(--text-dim); }
+.isbn-comparison th, .isbn-comparison td {
+  padding: 0.3rem 0.4rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: baseline;
+  overflow-wrap: anywhere;
+}
+.isbn-comparison td:first-child { white-space: nowrap; }
+.isbn-comparison .identical { color: var(--text-dim); }
+.isbn-comparison-actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+
 .doc-facts {
   display: flex;
   flex-wrap: wrap;
