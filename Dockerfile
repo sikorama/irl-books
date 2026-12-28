@@ -5,7 +5,7 @@ WORKDIR /app
 # poppler-utils fournit la chaîne d'extraction PDF de la collection numérique :
 #   pdfinfo   métadonnées et nombre de pages, au scan et au dépôt
 #   pdftotext texte de la page 1 (devinette du titre) et texte complet (index)
-#   pdftoppm  rendu de couverture pour les documents ajoutés hors Calibre
+#   pdftoppm  page 1 en couverture, au scan et au dépôt
 # ~30 Mo d'image. L'alternative en JavaScript pur (pdfjs-dist) est lente et ne
 # sait pas produire de JPEG sans `canvas`, qui est lui-même une dépendance
 # native : le binaire système est le choix le plus simple et le plus fiable.

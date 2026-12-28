@@ -172,6 +172,18 @@ async function startApp(t, { files = {}, seed = null, env = {}, preload = [] } =
       }
     },
 
+    // Attend la fin de l'indexation automatique d'un document déposé, réussie ou
+    // non, et renvoie sa fiche, qui ne bougera plus d'elle-même.
+    async waitForIndexing(id) {
+      const deadline = Date.now() + JOB_TIMEOUT_MS;
+      for (;;) {
+        const { body } = await app.api('GET', `/api/documents/${id}`);
+        if (body.indexed || body.text_error) return body;
+        if (Date.now() > deadline) throw new Error(`document ${id} toujours pas indexé`);
+        await sleep(20);
+      }
+    },
+
     async stop() {
       if (server) await server.stop();
       server = null;
@@ -223,8 +235,9 @@ function seedDocument(db, fields, files = []) {
 
 // Petit PDF valide. `text` : une chaîne (page 1) ou un tableau, une entrée par
 // page ; les sauts de ligne sont respectés. `pages` complète avec des pages
-// vides. Le texte des pages est limité au latin-1, les métadonnées non.
-function makePdf({ text = '', pages = 1, title, author, subject, keywords } = {}) {
+// vides. `size` : [largeur, hauteur] des pages en points, A4 par défaut. Le texte
+// des pages est limité au latin-1, les métadonnées non.
+function makePdf({ text = '', pages = 1, size = [595, 842], title, author, subject, keywords } = {}) {
   const texts = Array.isArray(text) ? [...text] : [text];
   while (texts.length < pages) texts.push('');
 
@@ -241,7 +254,7 @@ function makePdf({ text = '', pages = 1, title, author, subject, keywords } = {}
     const lines = pageText.split('\n').map((line) => `${literal(line)} Tj T*`).join('\n');
     const stream = `BT /F1 12 Tf 14 TL 50 740 Td\n${lines}\nET`;
     const content = add(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
-    return add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${content} 0 R`
+    return add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${size.join(' ')}] /Contents ${content} 0 R`
       + ` /Resources << /Font << /F1 ${font} 0 R >> >> >>`);
   });
   objects[1] = `<< /Type /Pages /Count ${kids.length} /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] >>`;

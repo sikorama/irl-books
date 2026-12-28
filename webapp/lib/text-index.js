@@ -37,14 +37,16 @@ const CANDIDATE_SQL = `
     JOIN document_files f
       ON f.document_id = d.id AND f.format = d.primary_format AND f.missing = 0
    WHERE d.primary_format IN (${[...INDEXABLE_FORMATS].map((f) => `'${f}'`).join(',')})
+     AND (@id IS NULL OR d.id = @id)
    ORDER BY d.id
 `;
 
 // `force` réindexe tout ; sinon seuls les documents jamais indexés, absents de
 // l'index, ou dont le fichier a bougé sont repris. C'est ce qui rend l'opération
-// relançable après une interruption sans repartir de zéro.
-function findCandidates(db, { force = false } = {}) {
-  const rows = db.prepare(CANDIDATE_SQL).all();
+// relançable après une interruption sans repartir de zéro. `id` restreint la
+// recherche à un document.
+function findCandidates(db, { force = false, id = null } = {}) {
+  const rows = db.prepare(CANDIDATE_SQL).all({ id });
   const candidates = [];
   for (const row of rows) {
     const sig = fileSignature(row);
@@ -68,7 +70,7 @@ function findCandidates(db, { force = false } = {}) {
 // démarrages, ménage manuel — et il faut alors bien tout réextraire, puisque le
 // texte, lui, n'est plus là.
 function indexHealth(db) {
-  const rows = db.prepare(CANDIDATE_SQL).all();
+  const rows = db.prepare(CANDIDATE_SQL).all({ id: null });
   const health = { corpus: 0, indexed: 0, never: 0, file_changed: 0, index_lost: 0 };
   for (const row of rows) {
     health.corpus++;
@@ -86,10 +88,8 @@ function indexHealth(db) {
   return health;
 }
 
-// Un document peut être supprimé pendant que poppler lit son fichier, ou entre le
-// relevé des candidats et son tour.
-function isDeleted(db, id) {
-  return !db.prepare('SELECT 1 FROM documents WHERE id = ?').get(id);
+function readCurrent(db, id) {
+  return db.prepare('SELECT title, authors FROM documents WHERE id = ?').get(id);
 }
 
 async function indexOne(db, root, doc) {
@@ -114,12 +114,14 @@ async function indexOne(db, root, doc) {
   // un aller-retour de processus par document, soit plusieurs minutes sur 1501.
   const [first, info] = await Promise.all([extractFirstPage(abs), extractInfo(abs)]);
 
-  // Vérifié ici, et non plus haut : d'ici à l'écriture, rien ne rend la main.
-  if (isDeleted(db, doc.id)) return { ...result, status: 'deleted' };
+  // L'extraction a rendu la main : la fiche a pu être supprimée, ou corrigée,
+  // depuis que `doc` a été lu. D'ici à la fin des écritures, tout est synchrone.
+  const current = readCurrent(db, doc.id);
+  if (!current) return { ...result, status: 'deleted' };
 
   const authors = (() => {
     try {
-      return JSON.parse(doc.authors || '[]').join(', ');
+      return JSON.parse(current.authors || '[]').join(', ');
     } catch {
       return '';
     }
@@ -127,7 +129,7 @@ async function indexOne(db, root, doc) {
 
   fts.indexDocument(db, {
     documentId: doc.id,
-    title: doc.title,
+    title: current.title,
     authors,
     body: full.text,
     firstPage: first.ok ? first.text : '',
@@ -174,6 +176,7 @@ async function indexDocuments(db, options = {}) {
     root,
     dbPath,
     force = false,
+    id = null,
     limit = Infinity,
     onStart = null,
     onProgress = null,
@@ -185,7 +188,7 @@ async function indexDocuments(db, options = {}) {
   }
   fts.attachFts(db, dbPath);
 
-  const candidates = findCandidates(db, { force }).slice(0, limit);
+  const candidates = findCandidates(db, { force, id }).slice(0, limit);
   if (onStart) onStart(candidates.length);
 
   const totals = {
@@ -201,12 +204,13 @@ async function indexDocuments(db, options = {}) {
     } catch (e) {
       event = { id: doc.id, title: doc.title, status: 'failed', error: e.message, chars: 0 };
     }
-    if (event.status === 'failed' && isDeleted(db, doc.id)) {
-      event = { ...event, status: 'deleted', error: null }; // la suppression explique l'échec
+    // Supprimé entre-temps, que son fichier ait été lu ou non : rien à indexer, et
+    // un fichier introuvable n'est pas un échec.
+    if (!readCurrent(db, doc.id)) {
+      totals.processed++;
+      continue;
     }
-    if (event.status === 'deleted') {
-      // Ni indexé ni en échec : il n'y a plus rien à en dire.
-    } else if (event.status === 'failed') {
+    if (event.status === 'failed') {
       recordFailure(db, doc, event.error);
       totals.failed++;
       // poppler absent : inutile de tenter les 1500 suivants.

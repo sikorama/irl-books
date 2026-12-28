@@ -248,34 +248,45 @@ async function duringJob(app, tool, route, during) {
   return app.waitForJob(route);
 }
 
+// Bibliothèque déjà cataloguée, par un scan et non par des dépôts : ceux-ci
+// lancent une indexation, qui se servirait aussi de l'outil arrêté. Renvoie les
+// fiches par titre.
+async function startCatalogued(t, tool, files) {
+  const app = await startApp(t, { env: tool.env, files });
+  assert.equal((await app.scan()).added, Object.keys(files).length);
+  return { app, docs: Object.fromEntries((await app.documents()).map((d) => [d.title, d])) };
+}
+
 const age = (app, relPath) => fs.utimesSync(path.join(app.library, relPath), 1e9, 1e9);
 
 test('document supprimé pendant un scan, avant que son fichier soit relu', async (t) => {
   const tool = pausedTool(t, 'pdfinfo');
-  const app = await startApp(t, { env: tool.env });
-  const kept = await depositDoc(app, 'z.pdf', { title: 'Gardé', text: 'z' });
-  const doc = await depositDoc(app, 'a.pdf', { title: 'A', text: 'a' });
+  const { app, docs } = await startCatalogued(t, tool, {
+    'Uploads/a.pdf': makePdf({ title: 'A', text: 'a' }),
+    'Uploads/z.pdf': makePdf({ title: 'Gardé', text: 'z' }),
+  });
   age(app, 'Uploads/a.pdf'); // date changée : le scan voudra relire le contenu
   app.writeFile('Lent/n.pdf', makePdf({ title: 'Nouveau', text: 'n' })); // lu avant Uploads/
 
   const job = await duringJob(app, tool, '/api/documents/scan', async () => {
-    assert.equal((await remove(app, doc.id)).status, 204);
+    assert.equal((await remove(app, docs.A.id)).status, 204);
   });
 
   assert.equal(job.error, null);
   assert.deepEqual([job.added, job.moved, job.missing], [1, 0, 0]);
   assert.deepEqual((await titles(app)).sort(), ['Gardé', 'Nouveau']);
-  assert.equal((await record(app, kept.id)).body.missing_count, 0);
+  assert.equal((await record(app, docs['Gardé'].id)).body.missing_count, 0);
 });
 
 test('document supprimé pendant que le scan lit la nouvelle version de son fichier', async (t) => {
   const tool = pausedTool(t, 'pdfinfo');
-  const app = await startApp(t, { env: tool.env });
-  const doc = await depositDoc(app, 'a.pdf', { title: 'A', text: 'a' });
+  const { app, docs } = await startCatalogued(t, tool, {
+    'Uploads/a.pdf': makePdf({ title: 'A', text: 'a' }),
+  });
   app.writeFile('Uploads/a.pdf', makePdf({ title: 'A bis', text: 'une autre version' }));
 
   const job = await duringJob(app, tool, '/api/documents/scan', async () => {
-    assert.equal((await remove(app, doc.id)).status, 204);
+    assert.equal((await remove(app, docs.A.id)).status, 204);
   });
 
   assert.deepEqual([job.error, job.added, job.missing, job.extractionFailed], [null, 0, 0, 0]);
@@ -284,13 +295,14 @@ test('document supprimé pendant que le scan lit la nouvelle version de son fich
 
 test('document supprimé pendant un scan : sa copie rangée ailleurs est cataloguée', async (t) => {
   const tool = pausedTool(t, 'pdfinfo');
-  const app = await startApp(t, { env: tool.env });
-  const doc = await depositDoc(app, 'a.pdf', { title: 'A', text: 'a' });
+  const { app, docs } = await startCatalogued(t, tool, {
+    'Uploads/a.pdf': makePdf({ title: 'A', text: 'a' }),
+  });
   app.writeFile('Lent/n.pdf', makePdf({ title: 'Nouveau', text: 'n' }));
   app.writeFile('notes/copie.pdf', makePdf({ title: 'A', text: 'a' }));
 
   const job = await duringJob(app, tool, '/api/documents/scan', async () => {
-    assert.equal((await remove(app, doc.id)).status, 204);
+    assert.equal((await remove(app, docs.A.id)).status, 204);
   });
 
   assert.deepEqual([job.error, job.added, job.moved], [null, 2, 0]);
@@ -300,14 +312,15 @@ test('document supprimé pendant un scan : sa copie rangée ailleurs est catalog
 
 test('documents supprimés pendant une indexation, en cours de lecture ou en attente', async (t) => {
   const tool = pausedTool(t, 'pdftotext');
-  const app = await startApp(t, { env: tool.env });
-  const reading = await depositDoc(app, 'a.pdf', { title: 'En cours', text: 'ornithorynque' });
-  const queued = await depositDoc(app, 'b.pdf', { title: 'En attente', text: 'ornithorynque' });
-  await depositDoc(app, 'c.pdf', { title: 'Gardé', text: 'ornithorynque' });
+  const { app, docs } = await startCatalogued(t, tool, {
+    'Uploads/a.pdf': makePdf({ title: 'En cours', text: 'ornithorynque' }),
+    'Uploads/b.pdf': makePdf({ title: 'En attente', text: 'ornithorynque' }),
+    'Uploads/c.pdf': makePdf({ title: 'Gardé', text: 'ornithorynque' }),
+  });
 
   const job = await duringJob(app, tool, '/api/documents/index', async () => {
-    assert.equal((await remove(app, reading.id)).status, 204);
-    assert.equal((await remove(app, queued.id)).status, 204);
+    assert.equal((await remove(app, docs['En cours'].id)).status, 204);
+    assert.equal((await remove(app, docs['En attente'].id)).status, 204);
   });
 
   assert.deepEqual([job.error, job.failed, job.indexed, job.processed], [null, 0, 1, 3]);

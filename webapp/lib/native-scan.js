@@ -3,7 +3,7 @@
 // Scan natif : catalogue les PDF de `LIBRARY_ROOT` directement, sans passer
 // par Calibre. Le scan ne fait que lire : jamais de renommage, déplacement ou
 // écriture de fichier, y compris dans le dossier de dépôt (`deposit.js`). Toute
-// donnée dérivée (couverture générée) vit en base.
+// donnée dérivée (couverture) vit en base.
 //
 // Identité d'un document natif : le hash sha256 de son contenu, pas son
 // chemin. Un fichier renommé/déplacé garde la même fiche ; un fichier dont le
@@ -170,7 +170,9 @@ async function scanNative(db, options = {}) {
       continue;
     }
 
-    const description = await describePdf(file.absPath, { fileName: file.fileName, vocab });
+    const description = await describePdf(file.absPath, {
+      fileName: file.fileName, vocab, withCover: !dryRun,
+    });
     if (!isUnchanged(file)) {
       if (onProgress) onProgress({ status: 'gone', file }, stats);
       continue;

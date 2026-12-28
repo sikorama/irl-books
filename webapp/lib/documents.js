@@ -15,7 +15,7 @@ const DOCUMENT_COLUMNS = `
   publisher, pubdate, pub_year, language, isbn, doi, identifiers, pages,
   tags, genre, rating, notes, comments, redd, meta_source, edited,
   primary_format, primary_size, file_count, missing_count, text_indexed_at,
-  created_at, updated_at
+  text_error, created_at, updated_at
 `;
 
 // Les résumés viennent de Calibre, qui les récupère de sources web : c'est du
@@ -253,6 +253,7 @@ function getDocument(db, id) {
   if (!row) return null;
   const doc = rowToDocument(row);
   doc.dir = row.dir;
+  doc.text_error = row.text_error;
   doc.files = db.prepare(`
     SELECT format, file_name, file_size, file_mtime, missing
       FROM document_files WHERE document_id = ? ORDER BY format
